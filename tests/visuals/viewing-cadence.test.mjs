@@ -23,8 +23,8 @@ test('cinema viewing cadence defaults to two seconds and stores a customized val
     assert.equal(getViewingCadence(db).intervalMs, 1750);
     assert.equal(getViewingCadence(db).intervalSeconds, 1.75);
 
-    setViewingCadence(db, 30);
-    assert.equal(getViewingCadence(db).intervalMs, 30000);
+    setViewingCadence(db, 60);
+    assert.equal(getViewingCadence(db).intervalMs, 60000);
   } finally {
     db.close();
   }
@@ -34,7 +34,7 @@ test('invalid changes reject without overwriting a saved preference', () => {
   const db = openDatabase(':memory:');
   try {
     setViewingCadence(db, 2.5);
-    for (const bad of [0, 0.49, 30.1, Infinity, NaN, null, '2', -5]) {
+    for (const bad of [0, 0.49, 60.1, Infinity, NaN, null, '2', -5]) {
       assert.throws(() => setViewingCadence(db, bad), /Viewing interval/);
       assert.equal(getViewingCadence(db).intervalMs, 2500);
     }

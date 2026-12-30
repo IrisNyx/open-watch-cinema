@@ -11,8 +11,10 @@ const CHAT_PLAYBACK_KEY = 'watch_bridge_chat_playback';
 export const CHAT_TOOL_DEFAULTS = Object.freeze({ enableManual: false, enableHistory: false, enableControl: false });
 const DEFAULT_INTERVAL_MS = 6000;
 const MIN_SECONDS = 0.5;
-const MAX_SECONDS = 30;
+const MAX_SECONDS = 60;
+const MAX_LOOKAHEAD_SECONDS = 30;
 const validSeconds = value => Number.isFinite(value) && value >= MIN_SECONDS && value <= MAX_SECONDS;
+const validLookaheadSeconds = value => Number.isFinite(value) && value >= MIN_SECONDS && value <= MAX_LOOKAHEAD_SECONDS;
 const toMilliseconds = value => Math.round(value * 1000);
 
 export function getWatchBridgeSettings(db) {
@@ -25,7 +27,7 @@ export function getWatchBridgeSettings(db) {
 export function setWatchBridgeSettings(db, patch) {
   const value = patch?.intervalSeconds;
   if (!patch || Object.keys(patch).length !== 1 || !validSeconds(value)) {
-    throw new TypeError('连续观影间隔须为 0.5 至 30 秒。');
+    throw new TypeError('连续观影间隔须为 0.5 至 60 秒。');
   }
   const intervalMs = toMilliseconds(value);
   db.prepare(`insert into settings (key, value, updated_at) values (?, ?, ?)
@@ -46,7 +48,7 @@ export function setWatchBridgeMode(db, mode) {
 export function getChatBridgeSettings(db) {
   const stored = JSON.parse(db.prepare('select value from settings where key = ?').get(CHAT_KEY)?.value ?? '{}');
   const { batchSeconds, ...settings } = stored ?? {};
-  return { enabled: false, instructions: null, lookaheadSeconds: validSeconds(batchSeconds) ? batchSeconds : 0,
+  return { enabled: false, instructions: null, lookaheadSeconds: validLookaheadSeconds(batchSeconds) ? batchSeconds : 0,
     ...CHAT_TOOL_DEFAULTS, ...settings };
 }
 
@@ -73,7 +75,7 @@ export function setChatBridgeSettings(db, patch) {
     && (typeof next.instructions !== 'string' || next.instructions.length > 12000))) {
     throw new TypeError('ChatGPT 观影设置无效。');
   }
-  if (next.lookaheadSeconds !== 0 && !validSeconds(next.lookaheadSeconds)) {
+  if (next.lookaheadSeconds !== 0 && !validLookaheadSeconds(next.lookaheadSeconds)) {
     throw new TypeError('提前送达时长须为 0 秒（关闭）或 0.5 至 30 秒。');
   }
   next.lookaheadSeconds = toMilliseconds(next.lookaheadSeconds) / 1000;

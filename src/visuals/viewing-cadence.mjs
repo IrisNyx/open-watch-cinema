@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 export const VIEWING_CADENCE_KEY = 'ai_viewing_interval_ms';
 export const DEFAULT_VIEWING_INTERVAL_MS = 2000;
 export const MIN_VIEWING_INTERVAL_MS = 500;
-export const MAX_VIEWING_INTERVAL_MS = 30000;
+export const MAX_VIEWING_INTERVAL_MS = 60000;
 
 export function validateViewingIntervalSeconds(value) {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
@@ -16,7 +16,7 @@ export function validateViewingIntervalSeconds(value) {
   if (value < MIN_VIEWING_INTERVAL_MS / 1000
       || value > MAX_VIEWING_INTERVAL_MS / 1000
       || !Number.isSafeInteger(intervalMs)) {
-    throw new RangeError('Viewing interval must be between 0.5 and 30 seconds.');
+    throw new RangeError('Viewing interval must be between 0.5 and 60 seconds.');
   }
   return intervalMs;
 }

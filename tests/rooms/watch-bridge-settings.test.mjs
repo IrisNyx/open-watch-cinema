@@ -14,10 +14,11 @@ test('bridge interval defaults independently and changing it preserves the MCP s
   assert.deepEqual(getWatchBridgeSettings(db), { intervalMs: 6000, intervalSeconds: 6 });
   assert.deepEqual(setWatchBridgeSettings(db, { intervalSeconds: 2.25 }), { intervalMs: 2250, intervalSeconds: 2.25 });
   assert.deepEqual(getViewingSettings(db), mcp);
-  for (const body of [{ intervalSeconds: '6' }, { intervalSeconds: 0.1 }, { intervalSeconds: 31 }, { intervalSeconds: 6, includeAudio: false }]) {
+  for (const body of [{ intervalSeconds: '6' }, { intervalSeconds: 0.1 }, { intervalSeconds: 60.1 }, { intervalSeconds: 6, includeAudio: false }]) {
     assert.throws(() => setWatchBridgeSettings(db, body), TypeError);
   }
   assert.equal(getWatchBridgeSettings(db).intervalMs, 2250);
+  assert.deepEqual(setWatchBridgeSettings(db, { intervalSeconds: 60 }), { intervalMs: 60000, intervalSeconds: 60 });
 });
 
 test('bridge snapshots show current playback and viewer arrivals without advancing for AI messages', (t) => {

@@ -548,7 +548,7 @@ function syncViewingSettingsControls() {
 
 function applyViewingCadence(settings) {
   const intervalMs = Number(settings?.intervalMs);
-  if (!Number.isSafeInteger(intervalMs) || intervalMs < 500 || intervalMs > 30000) {
+  if (!Number.isSafeInteger(intervalMs) || intervalMs < 500 || intervalMs > 60000) {
     throw new Error('影院返回的检查间隔无效。');
   }
   for (const input of [viewingIntervalInput, initialBufferSelect]) input.setCustomValidity('');
@@ -3385,8 +3385,8 @@ viewingSettingsForm.addEventListener('submit', async (event) => {
   if (viewingSettingsLoading || viewingSettingsSaving || !viewingSettings) return;
   const seconds = viewingIntervalInput.valueAsNumber;
   const initialBufferMinutes = Number(initialBufferSelect.value);
-  if (!Number.isFinite(seconds) || seconds < 0.5 || seconds > 30) {
-    viewingIntervalInput.setCustomValidity('请输入 0.5 至 30 秒之间的数字。');
+  if (!Number.isFinite(seconds) || seconds < 0.5 || seconds > 60) {
+    viewingIntervalInput.setCustomValidity('请输入 0.5 至 60 秒之间的数字。');
     viewingIntervalInput.reportValidity();
     return;
   }

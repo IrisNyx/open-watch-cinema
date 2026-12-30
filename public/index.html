@@ -568,12 +568,12 @@
               <h3 class="settings-group-title">AI 跟片节奏</h3>
               <div class="settings-grid-2">
                 <label class="viewing-cadence-label" for="viewingIntervalInput">
-                  <span>AI 查看间隔</span>
+                  <span>AI 查看间隔（MCP / 其他客户端）</span>
                   <span class="viewing-cadence-field">
-                    <input id="viewingIntervalInput" name="intervalSeconds" type="number" min="0.5" max="30" step="any" inputmode="decimal" value="2" required>
+                    <input id="viewingIntervalInput" name="intervalSeconds" type="number" min="0.5" max="60" step="any" inputmode="decimal" value="2" required>
                     <span>秒</span>
                   </span>
-                  <small>默认 2 秒，可设为 0.5 至 30 秒。间隔越短，AI 获取新内容越及时，请求也越多。</small>
+                  <small>默认 2 秒，可设为 0.5 至 60 秒。这里只影响 MCP、Codex、ChatGPT 等客户端的取片检查间隔；望陪看的轮次间隔请在「望陪看」页单独设置（默认 60 秒）。</small>
                 </label>
                 <label class="viewing-cadence-label" for="aiOnlineTimeoutInput">
                   <span>AI 在线保留时间</span>
@@ -685,10 +685,10 @@
               <label class="viewing-cadence-label" for="watchBridgeInterval">
                 <span>连续观影间隔</span>
                 <span class="viewing-cadence-field">
-                  <input id="watchBridgeInterval" name="intervalSeconds" type="number" min="0.5" max="30" step="any" inputmode="decimal" value="6" required disabled>
+                  <input id="watchBridgeInterval" name="intervalSeconds" type="number" min="0.5" max="60" step="any" inputmode="decimal" value="6" required disabled>
                   <span>影片秒</span>
                 </span>
-                <small>默认每播放 6 秒取一次新观影内容。保存后，当前会话的下一次跟片即使用新间隔。</small>
+                <small>默认每播放 6 秒取一次新观影内容（0.5 至 60 秒）。保存后，当前会话的下一次跟片即使用新间隔。</small>
               </label>
               <div class="settings-actions">
                 <button id="watchBridgeSave" class="room-button settings-primary-button" type="submit" disabled>保存连续观影间隔</button>
