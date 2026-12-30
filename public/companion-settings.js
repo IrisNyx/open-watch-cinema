@@ -1,4 +1,4 @@
-// 望陪看（自建网关）设置面板控制器。
+// 观影同伴（自建网关）设置面板控制器。
 export function createCompanionSettings({ fetchJson }) {
   const byId = (id) => document.getElementById(id);
   const form = byId('companionSettingsForm');

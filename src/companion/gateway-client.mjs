@@ -22,7 +22,7 @@ export async function gatewayChat({
   baseUrl, token, sessionId, messages, tools, model = 'cinema', temperature = 0.8,
   timeoutMs = 240000, signal, fetchImpl = globalThis.fetch
 }) {
-  if (!token) throw new Error('未配置网关 token（请先在影院设置里填写望的陪看网关 token）。');
+  if (!token) throw new Error('未配置网关 token（请先在影院设置里填写观影同伴的网关 token）。');
   if (!Array.isArray(messages) || !messages.length) throw new Error('网关消息不能为空。');
   const headers = { 'content-type': 'application/json', authorization: 'Bearer ' + token };
   if (sessionId) headers['x-session-id'] = sessionId;

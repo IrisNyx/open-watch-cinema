@@ -114,7 +114,7 @@ const STATIC_FILES = new Map([
   ['/ai-profile-settings.js', ['ai-profile-settings.js', 'text/javascript; charset=utf-8']],
   ['/ai-connect-settings.js', ['ai-connect-settings.js', 'text/javascript; charset=utf-8']],
   ['/companion-settings.js', ['companion-settings.js', 'text/javascript; charset=utf-8']],
-  ['/companion-guide.md', ['../docs/观影须知/望陪看使用说明.md', 'text/markdown; charset=utf-8']],
+  ['/companion-guide.md', ['../docs/观影须知/观影同伴使用说明.md', 'text/markdown; charset=utf-8']],
   ['/quick-message-settings.js', ['quick-message-settings.js', 'text/javascript; charset=utf-8']],
   ['/codex-screening-settings.js', ['codex-screening-settings.js', 'text/javascript; charset=utf-8']],
   ['/notebook.js', ['notebook.js', 'text/javascript; charset=utf-8']],
@@ -1091,7 +1091,7 @@ if (pathname === '/api/companion/settings') {
     return true;
   }
   if (request.method === 'POST') {
-    if (!localLibraryRequest(request)) { sendJson(response, 403, { error: '请在本机影院设置望的陪看网关。' }); return true; }
+    if (!localLibraryRequest(request)) { sendJson(response, 403, { error: '请在本机影院设置观影同伴的网关。' }); return true; }
     const body = await readJsonBody(request);
     if (body && typeof body === 'object' && body.gatewayToken === '***') delete body.gatewayToken;
     if (body && typeof body === 'object' && body.minimaxApiKey === '***') delete body.minimaxApiKey;

@@ -88,7 +88,7 @@ test('companion service turns tick + video into gateway request, executes tool c
   assert.equal(gatewayCalls.length, 0);
   assert.equal(clipCalls.length, 0);
 
-  // 播放推进 61 秒 → 触发一轮：tick + intro + 截图 + 30s 视频 → 望调小本本工具 → 回复发到房间。
+  // 播放推进 61 秒 → 触发一轮：tick + intro + 截图 + 30s 视频 → AI 同伴调小本本工具 → 回复发到房间。
   active = { ...active, lastPositionMs: 122000 };
   await service.pollOnce();
   assert.equal(gatewayCalls.length, 2);
@@ -115,7 +115,7 @@ test('companion service turns tick + video into gateway request, executes tool c
   assert.equal(posted[0].content, '记下了，继续看。');
   assert.equal(registryCalls.filter((call) => call.name === 'cinema_notebook').length, 1);
 
-  // 房间结束 → 让望自己写本集摘要并存进系列摘要。
+  // 房间结束 → 让 AI 同伴自己写本集摘要并存进系列摘要。
   active = null;
   await service.pollOnce();
   assert.equal(gatewayCalls.length, 3);

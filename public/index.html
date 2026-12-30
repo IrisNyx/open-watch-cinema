@@ -522,7 +522,7 @@
         <button type="button" data-settings-page="subtitles" aria-controls="settingsSubtitles" aria-pressed="false">字幕</button>
         <button type="button" data-settings-page="quick-messages" aria-controls="settingsQuickMessages" aria-pressed="false">快捷消息</button>
         <button type="button" data-settings-page="connect" aria-controls="settingsConnect" aria-pressed="false">连接 AI</button>
-        <button type="button" data-settings-page="companion" aria-controls="settingsCompanion" aria-pressed="false">望陪看</button>
+        <button type="button" data-settings-page="companion" aria-controls="settingsCompanion" aria-pressed="false">观影同伴</button>
         <button type="button" data-settings-page="guide" aria-controls="settingsGuide" aria-pressed="false">观影指南</button>
       </nav>
       <section id="settingsNames" class="cinema-settings-page" aria-label="名字与档案">
@@ -573,7 +573,7 @@
                     <input id="viewingIntervalInput" name="intervalSeconds" type="number" min="0.5" max="60" step="any" inputmode="decimal" value="2" required>
                     <span>秒</span>
                   </span>
-                  <small>默认 2 秒，可设为 0.5 至 60 秒。这里只影响 MCP、Codex、ChatGPT 等客户端的取片检查间隔；望陪看的轮次间隔请在「望陪看」页单独设置（默认 60 秒）。</small>
+                  <small>默认 2 秒，可设为 0.5 至 60 秒。这里只影响 MCP、Codex、ChatGPT 等客户端的取片检查间隔；观影同伴的轮次间隔请在「观影同伴」页单独设置（默认 60 秒）。</small>
                 </label>
                 <label class="viewing-cadence-label" for="aiOnlineTimeoutInput">
                   <span>AI 在线保留时间</span>
@@ -890,15 +890,15 @@
           </form>
         </section>
       </section>
-      <section id="settingsCompanion" class="cinema-settings-page" aria-label="望陪看" hidden>
+      <section id="settingsCompanion" class="cinema-settings-page" aria-label="观影同伴" hidden>
         <form id="companionSettingsForm" class="viewing-settings-form">
-          <fieldset class="viewing-settings-fields" id="companionSettingsFields" aria-label="望陪看设置" disabled>
+          <fieldset class="viewing-settings-fields" id="companionSettingsFields" aria-label="观影同伴设置" disabled>
             <div class="settings-card settings-group">
-              <h3 class="settings-group-title">望陪看（自建网关）</h3>
+              <h3 class="settings-group-title">观影同伴（视频增强版）</h3>
               <div class="settings-check-card">
                 <label class="viewing-cadence-label settings-check-label" for="companionEnabledInput">
-                  <span><input id="companionEnabledInput" type="checkbox"> 启用望陪看</span>
-                  <small>开启后，开房播放时会自动把每段观影资料发给你的自建网关，望会在影院房间里陪你聊天。不看电影时可以关掉，不占用任何东西。</small>
+                  <span><input id="companionEnabledInput" type="checkbox"> 启用观影同伴</span>
+                  <small>开启后，开房播放时会自动把每段观影资料发给你的自建网关，AI 同伴会在影院房间里陪你聊天。不看电影时可以关掉，不占用任何东西。</small>
                 </label>
               </div>
               <div class="settings-grid-2">
@@ -923,7 +923,7 @@
                     <input id="companionIntervalInput" type="number" min="5" max="1800" step="1" inputmode="numeric" required>
                     <span>秒</span>
                   </span>
-                  <small>每过多少影片时间把资料发给望一次（默认 60 秒，5～1800 秒）。你在房间发新消息会立刻触发一轮，不用等间隔。</small>
+                  <small>每过多少影片时间把资料发给 AI 同伴一次（默认 60 秒，5～1800 秒）。你在房间发新消息会立刻触发一轮，不用等间隔。</small>
                 </label>
                 <label class="viewing-cadence-label" for="companionVideoSecondsInput">
                   <span>视频片段长度</span>
@@ -931,7 +931,7 @@
                     <input id="companionVideoSecondsInput" type="number" min="3" max="120" step="1" inputmode="numeric" required>
                     <span>秒</span>
                   </span>
-                  <small>每轮切最近多少秒的视频给望看（默认 30 秒，3～120 秒）；片段只到当前播放头为止，不会剧透。</small>
+                  <small>每轮切最近多少秒的视频给 AI 同伴看（默认 30 秒，3～120 秒）；片段只到当前播放头为止，不会剧透。</small>
                 </label>
                 <label class="viewing-cadence-label" for="companionVideoHeightInput">
                   <span>视频清晰度</span>
@@ -967,14 +967,14 @@
                 </div>
                 <div class="settings-check-card">
                   <label class="viewing-cadence-label settings-check-label" for="companionEnableToolsInput">
-                    <span><input id="companionEnableToolsInput" type="checkbox"> 允许望使用影院工具</span>
+                    <span><input id="companionEnableToolsInput" type="checkbox"> 允许 AI 同伴使用影院工具</span>
                     <small>细看某张分镜、读写小本本、回查旧台词、连发消息或递爆米花；由影院后端代为执行，不是让模型直接操作 MCP。</small>
                   </label>
                 </div>
                 <div class="settings-check-card">
                   <label class="viewing-cadence-label settings-check-label" for="companionHistoryToolInput">
                     <span><input id="companionHistoryToolInput" type="checkbox"> 允许回查本集更早的台词/声音</span>
-                    <small>望觉得需要翻旧内容时，可以回查当前集已经播过的部分。</small>
+                    <small>AI 同伴觉得需要翻旧内容时，可以回查当前集已经播过的部分。</small>
                   </label>
                 </div>
               </div>
@@ -984,7 +984,7 @@
                   <input id="companionMaxToolRoundsInput" type="number" min="0" max="8" step="1" inputmode="numeric" required>
                   <span>次</span>
                 </span>
-                <small>默认 4；设为 0 等于不让望调工具。</small>
+                <small>默认 4；设为 0 等于不让 AI 同伴调工具。</small>
               </label>
             </div>
             <div class="settings-card settings-group">
@@ -992,7 +992,7 @@
               <div class="settings-check-card">
                 <label class="viewing-cadence-label settings-check-label" for="companionCaptionEnabledInput">
                   <span><input id="companionCaptionEnabledInput" type="checkbox"> 用 MiniMax 给截图写一句中文说明</span>
-                  <small>这一轮望自己看画面；MiniMax 写的说明会在下一轮作为「此前画面的文字记录」补进上下文，给之后纯文字历史兜底。不阻塞当前轮。</small>
+                  <small>这一轮 AI 同伴自己看画面；MiniMax 写的说明会在下一轮作为「此前画面的文字记录」补进上下文，给之后纯文字历史兜底。不阻塞当前轮。</small>
                 </label>
               </div>
               <div class="settings-grid-2">
@@ -1032,9 +1032,9 @@
                 <summary>怎么快速用起来？</summary>
                 <div class="settings-details-body">
                   <p>1. 先在网关里加好 <code>cinema</code> 这个 client（<code>tool_caller_enabled: false</code>、<code>session_id</code> 留空、提示词用 <code>prompts/cinema_wang.md</code>），重启网关。</p>
-                  <p>2. 在「名字与档案」里选好望的 AI 档案；在影片卡上准备好观影包。</p>
-                  <p>3. 回到这里填网关地址和 token，勾选「启用望陪看」并保存。</p>
-                  <p>4. 开房播放即可。房间里的普通留言会立刻触发一轮回复；中途关掉「启用望陪看」即可停用。详细步骤和排错见使用说明。</p>
+                  <p>2. 在「名字与档案」里选好 AI 同伴的档案；在影片卡上准备好观影包。</p>
+                  <p>3. 回到这里填网关地址和 token，勾选「启用观影同伴」并保存。</p>
+                  <p>4. 开房播放即可。房间里的普通留言会立刻触发一轮回复；中途关掉「启用观影同伴」即可停用。详细步骤和排错见使用说明。</p>
                 </div>
               </details>
             </div>

@@ -1,10 +1,10 @@
-// 影院内置的“望陪看”适配器（方案 A：宿主执行工具 + 网关单 API 透传）。
+// 影院内置的“观影同伴”适配器（方案 A：宿主执行工具 + 网关单 API 透传）。
 //
 // 职责：
 //   - 监听当前活动房间，按影片时间间隔（或观众新留言）从影院自己的 MCP 会话层取 tick 资料；
-//   - 调网关 /v1/chat/completions（普通默认模式 + 子 session），把文字/分镜/最近一小段视频发给望；
-//   - 望直接返回 tool_calls 时，由本服务执行影院工具（小本本 / 细看分镜 / 回查窗口 / 房间发言）并回传；
-//   - 把望的普通回复发到房间；一集结束让望自己写本集摘要，供同一季下一集做前情提要。
+//   - 调网关 /v1/chat/completions（普通默认模式 + 子 session），把文字/分镜/最近一小段视频发给 AI 同伴；
+//   - AI 同伴直接返回 tool_calls 时，由本服务执行影院工具（小本本 / 细看分镜 / 回查窗口 / 房间发言）并回传；
+//   - 把 AI 同伴的普通回复发到房间；一集结束让 AI 同伴自己写本集摘要，供同一季下一集做前情提要。
 import { createHash } from 'node:crypto';
 import { createCinemaClient } from '../../mcp/runtime/cinema-client.mjs';
 import { createViewingSession } from '../../mcp/viewing/viewing-session.mjs';
@@ -76,7 +76,7 @@ export function createCompanionService({
     const url = state.startUrl || baseUrl();
     if (!url) throw new Error('影院服务地址尚未就绪。');
     const profileId = getProfileId();
-    if (!profileId) throw new Error('请先在影院“名字与档案”里选择望的 AI 档案。');
+    if (!profileId) throw new Error('请先在影院“名字与档案”里选择 AI 同伴的档案。');
     const cinema = createCinemaClient({ urls: [url], expectedRoomId: room.id, fetchImpl });
     const session = createViewingSession({
       cinemaRequest: cinema.cinemaRequest, profileId, expectedRoomId: room.id
@@ -180,7 +180,7 @@ export function createCompanionService({
       if (error?.name === 'AbortError') throw error;
     }
     if (!sections.length) return '';
-    return '【观影系统资料 · 系统整理，不是夜鸢发言】\n' + sections.join('\n\n');
+    return '【观影系统资料 · 系统整理，不是观众发言】\n' + sections.join('\n\n');
   }
 
   async function buildTurnParts(runtime, settings, room, playheadMs) {
@@ -321,7 +321,7 @@ export function createCompanionService({
       const prompt = `${SUMMARY_PROMPT_HEADER}\n`
         + `刚看完：${series} / ${title}。\n`
         + '请用 3～5 句中文总结这一集（剧情推进、人物关系变化、未解悬念），再加 1 句你自己的感受。'
-        + '只输出摘要正文，不要写给夜鸢的对话，不要调用工具。';
+        + '只输出摘要正文，不要写给观众的对话，不要调用工具。';
       const reply = await gatewayChatImpl({
         baseUrl: settings.gatewayUrl, token: settings.gatewayToken,
         sessionId: runtime.sessionId,

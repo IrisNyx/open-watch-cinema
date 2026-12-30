@@ -1,4 +1,4 @@
-// 望陪看（网关联动）设置与系列摘要存储。
+// 观影同伴（网关联动）设置与系列摘要存储。
 // 设置与摘要都落在影院已有 settings 表里，不新增表结构。
 
 const SETTINGS_KEY = 'gateway_companion_settings';
