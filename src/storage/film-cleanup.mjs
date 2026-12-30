@@ -24,7 +24,8 @@ function transaction(db, mode, fn) {
 
 const catalog = `
   with identities(id) as (
-    select id from media union select media_id from watch_sessions union select media_id from notebook_revisions
+    select id from media union select media_id from watch_sessions
+    union select media_id from notebook_revisions where media_id not like 'season:%'
   )
   select i.id, coalesce(m.title, (select s.media_title from watch_sessions s where s.media_id=i.id
       order by s.opened_at desc, s.id desc limit 1), '影片手记') as title,

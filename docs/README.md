@@ -19,6 +19,7 @@
 - [ChatGPT 工具配置](工具准备/ChatGPT%20工具配置.md) · 在 ChatGPT 里接入影院应用、选择工具范围，用卡片自动跟片或在对话里主动读取。
 - [Codex App Server](工具准备/Codex%20App%20Server.md) · 让影院把观影资料按播放进度自动送给本机 Codex，包含登录模式、开场白和续看说明。
 - [MCP 客户端接入](工具准备/MCP%20客户端接入.md) · 配置 Codex、Claude Desktop、Claude Code、Antigravity 等支持本地 stdio MCP 的客户端。
+- [望陪看使用说明](观影须知/望陪看使用说明.md) · 用自建网关（如 `<你的网关目录>`）驱动望一起看电影：设置面板、轮次/视频/MiniMax 说明、电视剧分季小本本与常见问题。
 
 ## 开发须知
 

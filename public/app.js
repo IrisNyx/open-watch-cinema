@@ -5,6 +5,7 @@ import { createFilmSubtitleSettings, createSubtitlePreferences, subtitleJobSumma
 import { createAiActivity } from './ai-activity.js';
 import { createAiProfileSettings } from './ai-profile-settings.js';
 import { createAiConnectSettings, createChatScreeningSettings, createMcpResumeDialog, createMcpResumePromptSettings, createWatchBridgeSettings, readEnabledViewingMode } from './ai-connect-settings.js';
+import { createCompanionSettings } from './companion-settings.js';
 import { createQuickMessageSettings } from './quick-message-settings.js';
 import { createCodexScreeningSettings } from './codex-screening-settings.js';
 import { createNotebook } from './notebook.js';
@@ -334,6 +335,7 @@ const watchBridge = createWatchBridgeSettings({
     automaticViewingSelection = mode;
   }
 });
+const companionSettings = createCompanionSettings({ fetchJson });
 const mcpResumePromptSettings = createMcpResumePromptSettings({ fetchJson });
 const mcpResumeDialog = createMcpResumeDialog();
 const codexSettings = createCodexScreeningSettings({ fetchJson, onSaving: watchBridge.setAdapterSaving });
@@ -647,6 +649,7 @@ function showSettingsPage(page) {
   document.querySelector('#settingsGuide').hidden = page !== 'guide';
   document.querySelector('#settingsSubtitles').hidden = page !== 'subtitles';
   document.querySelector('#settingsQuickMessages').hidden = page !== 'quick-messages';
+  document.querySelector('#settingsCompanion').hidden = page !== 'companion';
   for (const button of viewingSettingsDialog.querySelectorAll('[data-settings-page]')) {
     button.setAttribute('aria-pressed', String(button.dataset.settingsPage === page));
   }
@@ -667,6 +670,8 @@ async function openViewingSettings(page = 'viewing') {
     await subtitlePreferences.load();
   } else if (page === 'quick-messages') {
     await quickMessages.refresh();
+  } else if (page === 'companion') {
+    await companionSettings.refresh();
   } else if (!viewingDraftDirty && !viewingSettingsSaving) {
     await loadViewingCadence().catch(() => {});
   }

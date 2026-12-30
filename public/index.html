@@ -522,6 +522,7 @@
         <button type="button" data-settings-page="subtitles" aria-controls="settingsSubtitles" aria-pressed="false">字幕</button>
         <button type="button" data-settings-page="quick-messages" aria-controls="settingsQuickMessages" aria-pressed="false">快捷消息</button>
         <button type="button" data-settings-page="connect" aria-controls="settingsConnect" aria-pressed="false">连接 AI</button>
+        <button type="button" data-settings-page="companion" aria-controls="settingsCompanion" aria-pressed="false">望陪看</button>
         <button type="button" data-settings-page="guide" aria-controls="settingsGuide" aria-pressed="false">观影指南</button>
       </nav>
       <section id="settingsNames" class="cinema-settings-page" aria-label="名字与档案">
@@ -888,6 +889,164 @@
             </div>
           </form>
         </section>
+      </section>
+      <section id="settingsCompanion" class="cinema-settings-page" aria-label="望陪看" hidden>
+        <form id="companionSettingsForm" class="viewing-settings-form">
+          <fieldset class="viewing-settings-fields" id="companionSettingsFields" aria-label="望陪看设置" disabled>
+            <div class="settings-card settings-group">
+              <h3 class="settings-group-title">望陪看（自建网关）</h3>
+              <div class="settings-check-card">
+                <label class="viewing-cadence-label settings-check-label" for="companionEnabledInput">
+                  <span><input id="companionEnabledInput" type="checkbox"> 启用望陪看</span>
+                  <small>开启后，开房播放时会自动把每段观影资料发给你的自建网关，望会在影院房间里陪你聊天。不看电影时可以关掉，不占用任何东西。</small>
+                </label>
+              </div>
+              <div class="settings-grid-2">
+                <label class="viewing-cadence-label" for="companionGatewayUrlInput">
+                  <span>网关地址</span>
+                  <input id="companionGatewayUrlInput" type="url" placeholder="http://127.0.0.1:8080" autocomplete="off" required>
+                  <small>你的自建网关地址，一般就是本机 <code>http://127.0.0.1:8080</code>。</small>
+                </label>
+                <label class="viewing-cadence-label" for="companionGatewayTokenInput">
+                  <span>网关 token</span>
+                  <input id="companionGatewayTokenInput" type="password" placeholder="cinema client 的 token" autocomplete="new-password">
+                  <small>填网关 <code>config.yaml</code> 里 <code>cinema</code> 这个 client 的 token。已配置时留空表示不改。</small>
+                </label>
+              </div>
+            </div>
+            <div class="settings-card settings-group">
+              <h3 class="settings-group-title">跟片节奏与视频</h3>
+              <div class="settings-grid-2">
+                <label class="viewing-cadence-label" for="companionIntervalInput">
+                  <span>模型轮次间隔</span>
+                  <span class="viewing-cadence-field">
+                    <input id="companionIntervalInput" type="number" min="5" max="1800" step="1" inputmode="numeric" required>
+                    <span>秒</span>
+                  </span>
+                  <small>每过多少影片时间把资料发给望一次（默认 60 秒，5～1800 秒）。你在房间发新消息会立刻触发一轮，不用等间隔。</small>
+                </label>
+                <label class="viewing-cadence-label" for="companionVideoSecondsInput">
+                  <span>视频片段长度</span>
+                  <span class="viewing-cadence-field">
+                    <input id="companionVideoSecondsInput" type="number" min="3" max="120" step="1" inputmode="numeric" required>
+                    <span>秒</span>
+                  </span>
+                  <small>每轮切最近多少秒的视频给望看（默认 30 秒，3～120 秒）；片段只到当前播放头为止，不会剧透。</small>
+                </label>
+                <label class="viewing-cadence-label" for="companionVideoHeightInput">
+                  <span>视频清晰度</span>
+                  <select id="companionVideoHeightInput" required>
+                    <option value="360">360p · 最省流量</option>
+                    <option value="480">480p · 默认</option>
+                    <option value="720">720p · 更清楚</option>
+                    <option value="1080">1080p · 文件更大</option>
+                  </select>
+                  <small>码率压得比较低；越高越清楚，也越占请求体积。</small>
+                </label>
+                <label class="viewing-cadence-label" for="companionVideoFpsInput">
+                  <span>视频帧率</span>
+                  <span class="viewing-cadence-field">
+                    <input id="companionVideoFpsInput" type="number" min="2" max="15" step="1" inputmode="numeric" required>
+                    <span>帧/秒</span>
+                  </span>
+                  <small>默认 8。模型看动作不需要很高帧率。</small>
+                </label>
+              </div>
+              <div class="settings-grid-2">
+                <div class="settings-check-card">
+                  <label class="viewing-cadence-label settings-check-label" for="companionVideoEnabledInput">
+                    <span><input id="companionVideoEnabledInput" type="checkbox"> 每轮附带视频片段</span>
+                    <small>关闭后只发文字和截图；中转不收视频时可以先关掉。</small>
+                  </label>
+                </div>
+                <div class="settings-check-card">
+                  <label class="viewing-cadence-label settings-check-label" for="companionIncludeStoryboardsInput">
+                    <span><input id="companionIncludeStoryboardsInput" type="checkbox"> 附带分镜截图</span>
+                    <small>影院准备好的分镜画面，默认开启。</small>
+                  </label>
+                </div>
+                <div class="settings-check-card">
+                  <label class="viewing-cadence-label settings-check-label" for="companionEnableToolsInput">
+                    <span><input id="companionEnableToolsInput" type="checkbox"> 允许望使用影院工具</span>
+                    <small>细看某张分镜、读写小本本、回查旧台词、连发消息或递爆米花；由影院后端代为执行，不是让模型直接操作 MCP。</small>
+                  </label>
+                </div>
+                <div class="settings-check-card">
+                  <label class="viewing-cadence-label settings-check-label" for="companionHistoryToolInput">
+                    <span><input id="companionHistoryToolInput" type="checkbox"> 允许回查本集更早的台词/声音</span>
+                    <small>望觉得需要翻旧内容时，可以回查当前集已经播过的部分。</small>
+                  </label>
+                </div>
+              </div>
+              <label class="viewing-cadence-label" for="companionMaxToolRoundsInput">
+                <span>每轮最多工具调用次数</span>
+                <span class="viewing-cadence-field">
+                  <input id="companionMaxToolRoundsInput" type="number" min="0" max="8" step="1" inputmode="numeric" required>
+                  <span>次</span>
+                </span>
+                <small>默认 4；设为 0 等于不让望调工具。</small>
+              </label>
+            </div>
+            <div class="settings-card settings-group">
+              <h3 class="settings-group-title">画面文字说明（MiniMax，可选）</h3>
+              <div class="settings-check-card">
+                <label class="viewing-cadence-label settings-check-label" for="companionCaptionEnabledInput">
+                  <span><input id="companionCaptionEnabledInput" type="checkbox"> 用 MiniMax 给截图写一句中文说明</span>
+                  <small>这一轮望自己看画面；MiniMax 写的说明会在下一轮作为「此前画面的文字记录」补进上下文，给之后纯文字历史兜底。不阻塞当前轮。</small>
+                </label>
+              </div>
+              <div class="settings-grid-2">
+                <label class="viewing-cadence-label" for="companionMinimaxBaseUrlInput">
+                  <span>MiniMax 接口地址</span>
+                  <input id="companionMinimaxBaseUrlInput" type="url" placeholder="https://api.minimaxi.com/v1" autocomplete="off" required>
+                  <small>默认 <code>https://api.minimaxi.com/v1</code>。</small>
+                </label>
+                <label class="viewing-cadence-label" for="companionMinimaxApiKeyInput">
+                  <span>MiniMax API Key</span>
+                  <input id="companionMinimaxApiKeyInput" type="password" placeholder="MiniMax 的 API key" autocomplete="new-password">
+                  <small>已配置时留空表示不改。</small>
+                </label>
+                <label class="viewing-cadence-label" for="companionMinimaxModelInput">
+                  <span>MiniMax 模型</span>
+                  <input id="companionMinimaxModelInput" type="text" placeholder="MiniMax-M3" autocomplete="off" required>
+                  <small>默认 <code>MiniMax-M3</code>。</small>
+                </label>
+                <label class="viewing-cadence-label" for="companionCaptionMaxTokensInput">
+                  <span>说明最大长度</span>
+                  <span class="viewing-cadence-field">
+                    <input id="companionCaptionMaxTokensInput" type="number" min="300" max="2000" step="1" inputmode="numeric" required>
+                    <span>tokens</span>
+                  </span>
+                  <small>思考模型建议不要低于 300。</small>
+                </label>
+              </div>
+            </div>
+            <div class="settings-card settings-group">
+              <h3 class="settings-group-title">运行状态</h3>
+              <p id="companionStatusText" class="settings-feedback" role="status" aria-live="polite">正在读取状态…</p>
+              <div class="settings-actions">
+                <button type="button" id="companionStatusRefresh" class="room-button">刷新状态</button>
+                <a class="connect-help" href="/companion-guide.md" target="_blank" rel="noopener">打开完整使用说明</a>
+              </div>
+              <details class="settings-details">
+                <summary>怎么快速用起来？</summary>
+                <div class="settings-details-body">
+                  <p>1. 先在网关里加好 <code>cinema</code> 这个 client（<code>tool_caller_enabled: false</code>、<code>session_id</code> 留空、提示词用 <code>prompts/cinema_wang.md</code>），重启网关。</p>
+                  <p>2. 在「名字与档案」里选好望的 AI 档案；在影片卡上准备好观影包。</p>
+                  <p>3. 回到这里填网关地址和 token，勾选「启用望陪看」并保存。</p>
+                  <p>4. 开房播放即可。房间里的普通留言会立刻触发一轮回复；中途关掉「启用望陪看」即可停用。详细步骤和排错见使用说明。</p>
+                </div>
+              </details>
+            </div>
+          </fieldset>
+          <div class="settings-form-footer">
+            <p class="settings-feedback" id="companionSettingsStatus" role="status" aria-live="polite"></p>
+            <div class="ai-subtitle-actions">
+              <button type="button" id="companionReload" class="room-button" hidden>重新读取</button>
+              <button type="submit" id="companionSave" class="room-button settings-primary-button" disabled>保存设置</button>
+            </div>
+          </div>
+        </form>
       </section>
       <section id="settingsGuide" class="cinema-settings-page" aria-label="观影指南" hidden>
         <article id="viewingGuideContent" class="settings-card"></article>

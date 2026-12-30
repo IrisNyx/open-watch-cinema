@@ -21,6 +21,9 @@ import { getRoomOpeningMessage } from './src/storage/database.mjs';
 import { getMcpResumePromptSettings, setMcpResumePromptSettings } from './src/storage/mcp-resume-prompt.mjs';
 import { formatNotebook, parseNotebookText } from './src/storage/notebook-text.mjs';
 import { initializeNotebook, readNotebook, writeNotebook, writeNotebookBatch, readNotebookChanges } from './src/storage/notebook.mjs';
+import { notebookScopeKey } from './src/storage/notebook-scope.mjs';
+import { getCompanionSettings, setCompanionSettings } from './src/companion/settings.mjs';
+import { createCompanionService } from './src/companion/service.mjs';
 import { randomUUID } from 'node:crypto';
 import { openBrowser } from './src/media/browser-launcher.mjs';
 import { createReadStream, existsSync } from 'node:fs';
@@ -110,6 +113,8 @@ const STATIC_FILES = new Map([
   ['/ai-activity.css', ['ai-activity.css', 'text/css; charset=utf-8']],
   ['/ai-profile-settings.js', ['ai-profile-settings.js', 'text/javascript; charset=utf-8']],
   ['/ai-connect-settings.js', ['ai-connect-settings.js', 'text/javascript; charset=utf-8']],
+  ['/companion-settings.js', ['companion-settings.js', 'text/javascript; charset=utf-8']],
+  ['/companion-guide.md', ['../docs/观影须知/望陪看使用说明.md', 'text/markdown; charset=utf-8']],
   ['/quick-message-settings.js', ['quick-message-settings.js', 'text/javascript; charset=utf-8']],
   ['/codex-screening-settings.js', ['codex-screening-settings.js', 'text/javascript; charset=utf-8']],
   ['/notebook.js', ['notebook.js', 'text/javascript; charset=utf-8']],
@@ -176,6 +181,9 @@ const chatScreening = chatAdapter?.createChatScreening({
   }
 });
 
+let companionService = null;
+let companionBaseUrl = '';
+
 function viewingBridgeSettings() {
   return { ...getWatchBridgeSettings(database), mode: getWatchBridgeMode(database) };
 }
@@ -211,6 +219,13 @@ database.exec(`create table if not exists notebook_peeks (
   room_id text not null, request_id text not null, primary key(room_id, request_id)
 )`);
 let mediaById = new Map();
+function notebookKeyForMedia(mediaId) {
+  const item = mediaById.get(mediaId);
+  return item ? notebookScopeKey(item, [...mediaById.values()]) : mediaId;
+}
+function scopedNotebookRoom(room) {
+  return { ...room, mediaId: notebookKeyForMedia(room.mediaId) };
+}
 const compatibilityJobs = new Map();
 const aiPreparationJobs = new Map();
 const subtitleSettings = subtitlePreferences(database);
@@ -1069,6 +1084,31 @@ if (request.method === 'GET' && pathname === '/api/watch-bridge/state') {
   sendJson(response, 200, getWatchBridgeState(database));
   return true;
 }
+if (pathname === '/api/companion/settings') {
+  if (request.method === 'GET') {
+    const settings = getCompanionSettings(database);
+    sendJson(response, 200, { settings: { ...settings, gatewayToken: settings.gatewayToken ? '***' : '', minimaxApiKey: settings.minimaxApiKey ? '***' : '' } });
+    return true;
+  }
+  if (request.method === 'POST') {
+    if (!localLibraryRequest(request)) { sendJson(response, 403, { error: '请在本机影院设置望的陪看网关。' }); return true; }
+    const body = await readJsonBody(request);
+    if (body && typeof body === 'object' && body.gatewayToken === '***') delete body.gatewayToken;
+    if (body && typeof body === 'object' && body.minimaxApiKey === '***') delete body.minimaxApiKey;
+    try {
+      const settings = setCompanionSettings(database, body);
+      companionService?.notifyRoomChange();
+      sendJson(response, 200, { settings: { ...settings, gatewayToken: settings.gatewayToken ? '***' : '', minimaxApiKey: settings.minimaxApiKey ? '***' : '' } });
+    } catch (error) {
+      sendJson(response, 400, { error: error.message });
+    }
+    return true;
+  }
+}
+if (request.method === 'GET' && pathname === '/api/companion/status') {
+  sendJson(response, 200, { status: companionService?.status() ?? { enabled: false } });
+  return true;
+}
 if (pathname === '/api/watch-bridge/settings') {
   if (request.method === 'GET') {
     sendJson(response, 200, viewingBridgeSettings());
@@ -1496,7 +1536,7 @@ async function handleJournalExport({ request, response, url, pathname, signal })
   const date = screeningDate.format(new Date(room.openedAt));
   let content;
   if (notebook) {
-    const { entries } = readNotebook(database, room.mediaId, room.lastPositionMs);
+    const { entries } = readNotebook(database, notebookKeyForMedia(room.mediaId), room.lastPositionMs);
     const journal = notebookJournal(room.mediaTitle, entries);
     content = format === 'html' ? renderNotebookHtml(journal) : renderNotebookText(journal);
   } else {
@@ -1578,6 +1618,7 @@ if (request.method === 'POST' && pathname === '/api/rooms/open') {
     roomEvents.publish('room', room.id);
     codexScreening.reconcile();
     chatScreening?.reconcile();
+    companionService?.notifyRoomChange();
     sendJson(response, 201, { room: publicSession(room), ...(mcpResumePrompt && { mcpResumePrompt }) });
   } catch (error) {
     sendJson(response, 409, { code: error.code, error: error.message });
@@ -1653,6 +1694,7 @@ if (request.method === 'POST' && endRoomMatch) {
     aiActivity.refreshOnlineStatus();
     codexScreening.reconcile();
     chatScreening?.reconcile();
+    companionService?.notifyRoomChange();
     roomEvents.publish('room', room.id);
     sendJson(response, 200, { room: publicSession(room) });
   } catch (error) {
@@ -1789,7 +1831,7 @@ async function handleNotebookRoutes({ request, response, pathname, url, signal }
   }
   const item = mediaById.get(room.mediaId);
   if (!item && !archiveRead) { sendJson(response, 404, { error: 'Film unavailable.' }); return true; }
-  const snapshot = () => ({ ...readNotebook(database, room.mediaId, room.lastPositionMs), readOnly,
+  const snapshot = () => ({ ...readNotebook(database, notebookKeyForMedia(room.mediaId), room.lastPositionMs), readOnly,
     editing: readOnly ? [] : [...notebookEdits.values()].filter(item => item.roomId === room.id)
       .map(item => ({ ...item, actorName: resolveActor(database, {kind:'ai', id:item.actorId}).name })) });
   try {
@@ -1807,7 +1849,7 @@ async function handleNotebookRoutes({ request, response, pathname, url, signal }
         }
         if (filters.fromMs > filters.toMs) throw new TypeError('fromMs must be at or before toMs.');
         filters.unresolved = url.searchParams.get('unresolved') === 'true';
-        sendJson(response, 200, { text: formatNotebook(readNotebook(database, room.mediaId, room.lastPositionMs).entries, filters) });
+        sendJson(response, 200, { text: formatNotebook(readNotebook(database, notebookKeyForMedia(room.mediaId), room.lastPositionMs).entries, filters) });
       } else {
         sendJson(response, 200, snapshot());
       }
@@ -1867,13 +1909,13 @@ async function handleNotebookRoutes({ request, response, pathname, url, signal }
     }
     try {
       if (batch) {
-        const result = writeNotebookBatch(database, latest, {text:body.text, requestId:body.requestId}, actor);
+        const result = writeNotebookBatch(database, scopedNotebookRoom(latest), {text:body.text, requestId:body.requestId}, actor);
         if (!result.replayed) roomEvents.publish('notebook', room.id);
         const refs = result.entries.map(entry => '#' + entry.id + '/v' + entry.version);
         sendJson(response, 200, { replayed: result.replayed, text:
           (result.replayed ? '这笔已保存。' : '已保存。') + '\n' + refs.join('\n') });
       } else {
-        const entry = writeNotebook(database, latest, body, actor);
+        const entry = writeNotebook(database, scopedNotebookRoom(latest), body, actor);
         roomEvents.publish('notebook', room.id);
         sendJson(response, 200, body.returnEntry === true ? { entry } : snapshot());
       }
@@ -2476,6 +2518,18 @@ const catalogTimer = setInterval(() => {
 }, 6500);
 catalogTimer.unref();
 
+companionService = createCompanionService({
+  db: database,
+  getActiveRoom: () => getActiveSession(database),
+  getRoom: id => getSession(database, id),
+  getItem: id => mediaById.get(id),
+  getMediaItems: () => [...mediaById.values()],
+  getProfileId: () => aiProfileSettings(database).selectedId,
+  getOpeningMessage: id => getRoomOpeningMessage(database, id),
+  baseUrl: () => companionBaseUrl,
+  logger: console
+});
+
 const server = http.createServer(async (request, response) => {
   const controller = new AbortController();
   const abortRequest = () => {
@@ -2508,8 +2562,10 @@ const server = http.createServer(async (request, response) => {
 
 server.listen(PORT, HOST, () => {
   const url = `http://${HOST}:${server.address().port}`;
+  companionBaseUrl = url;
   codexScreening.start(url);
   chatScreening?.start(url);
+  companionService?.start(url);
   console.log('');
   console.log('Open Watch Cinema is ready.');
   console.log(`Open: ${url}`);
@@ -2531,7 +2587,7 @@ async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   clearInterval(catalogTimer);
-  await Promise.all([codexScreening.close(), chatScreening?.close()]);
+  await Promise.all([codexScreening.close(), chatScreening?.close(), companionService?.close()]);
   roomEvents.close();
   server.close(() => {
     aiActivity.close();
