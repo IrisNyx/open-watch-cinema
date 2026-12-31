@@ -5674,3 +5674,51 @@ footer::before {
     font-size: 16px;
   }
 }
+
+/* Storage overview (settings → viewing) */
+.storage-overview {
+  display: grid;
+  gap: 5px;
+  margin: 10px 0 4px;
+  font-size: 0.86rem;
+}
+.storage-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 3px 0;
+  border-bottom: 1px dashed var(--line);
+}
+.storage-row:last-child {
+  border-bottom: 0;
+}
+.storage-row > span:last-child {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.storage-row.is-muted > span:last-child {
+  opacity: 0.72;
+}
+
+/* Remote viewing notice and iPad safe areas */
+.remote-viewing-note {
+  max-width: var(--cinema-panel-max-width);
+  margin: 0 auto 10px;
+  padding: 8px 12px;
+  border: 1px solid rgba(146, 178, 204, 0.22);
+  border-radius: 11px 4px 11px 4px;
+  color: #c6dcf0;
+  background: rgba(126, 178, 226, 0.12);
+  font-size: 0.82rem;
+  line-height: 1.45;
+  text-align: center;
+}
+@supports (padding: env(safe-area-inset-bottom)) {
+  .cinema-page {
+    padding-left: max(var(--page-gutter), env(safe-area-inset-left));
+    padding-right: max(var(--page-gutter), env(safe-area-inset-right));
+    padding-bottom: max(56px, env(safe-area-inset-bottom));
+  }
+}

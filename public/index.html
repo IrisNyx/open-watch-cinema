@@ -2,7 +2,8 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#060b16">
   <meta name="color-scheme" content="dark">
   <title>Open Watch Cinema</title>
   <link rel="stylesheet" href="/styles.css">
@@ -625,6 +626,16 @@
             </div>
           </div>
         </form>
+        <section id="storageCard" class="settings-section settings-card" aria-labelledby="storageOverviewHeading">
+          <h3 id="storageOverviewHeading">存储空间</h3>
+          <p>这里只显示本机影院的占用。一键清理只处理可再生成的缓存：观影包、夸克字幕缓存和残留的临时下载目录；<strong>影片源文件、字幕文件、聊天和小本本记录永远不会被清理。</strong></p>
+          <div id="storageOverview" class="storage-overview" role="status" aria-live="polite">正在读取存储占用…</div>
+          <p id="storageStatus" class="settings-feedback" role="status"></p>
+          <div class="settings-actions">
+            <button type="button" id="storageRefresh" class="room-button">刷新占用</button>
+            <button type="button" id="storageCleanCaches" class="room-button danger">一键清理缓存</button>
+          </div>
+        </section>
       </section>
       <section id="settingsSubtitles" class="cinema-settings-page" aria-label="字幕" hidden>
         <form class="settings-section settings-card" id="subtitlePreferencesForm">
@@ -1059,6 +1070,16 @@
         <article id="viewingGuideContent" class="settings-card"></article>
         <p id="viewingGuideStatus" role="status"></p>
         <button type="button" id="viewingGuideRetry" class="room-button" hidden>重新读取指南</button>
+        <section id="remoteAccessCard" class="settings-section settings-card" aria-labelledby="remoteAccessHeading" hidden>
+          <h3 id="remoteAccessHeading">远程观看（iPad）</h3>
+          <p>公网地址：<code id="remoteAccessUrl">—</code></p>
+          <p>访问口令：<code id="remoteAccessToken">—</code>（只在本机显示；iPad 首次打开时会要求输入）</p>
+          <p>iPad 只负责看片、进度和聊天；画面截图由本机 Chrome 的陪看采集页提供。远程看片时请在本机打开采集页并保持标签页开启。</p>
+          <div class="settings-actions">
+            <button type="button" id="openCapturePage" class="room-button">打开本机陪看采集页</button>
+          </div>
+          <p id="remoteAccessStatus" class="settings-feedback" role="status"></p>
+        </section>
         <section class="settings-section settings-card" aria-labelledby="cinemaServiceHeading">
           <h3 id="cinemaServiceHeading">影院服务</h3>
           <p>关闭后网页会断开，需要重新启动影院才能继续观看。已保存的片库、房间和小本本不会丢失。</p>

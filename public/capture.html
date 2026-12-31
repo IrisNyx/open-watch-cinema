@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#060b16">
+  <title>陪看采集 · 本机影院</title>
+  <style>
+    :root { color-scheme: dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      padding: 20px;
+      color: #e8f0fa;
+      background: radial-gradient(ellipse at 15% 10%, rgba(120, 170, 220, 0.14), transparent 45%), linear-gradient(180deg, #0b1322, #040812);
+    }
+    main { width: min(100%, 920px); margin: 0 auto; display: grid; gap: 14px; }
+    header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 1.3rem; letter-spacing: 0.04em; }
+    a { color: #9cc9ee; font-size: 0.86rem; }
+    .card { padding: 16px; border: 1px solid rgba(146, 178, 204, 0.24); border-radius: 16px 6px 16px 6px; background: rgba(10, 18, 32, 0.82); }
+    .video-wrap { aspect-ratio: 16 / 9; background: #000; border-radius: 12px; overflow: hidden; border: 1px solid rgba(146, 178, 204, 0.18); }
+    video { display: block; width: 100%; height: 100%; background: #000; }
+    dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; font-size: 0.9rem; }
+    dt { color: #9fb6cc; }
+    dd { margin: 0; word-break: break-word; }
+    #status { min-height: 1.4em; color: #b9d8f2; }
+    #status.error { color: #ffb7ae; }
+    .hint { color: #9fb6cc; font-size: 0.86rem; line-height: 1.55; margin: 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>陪看采集页（本机）</h1>
+      <a href="/">返回影院</a>
+    </header>
+    <section class="card video-wrap">
+      <video id="captureVideo" muted playsinline preload="auto"></video>
+    </section>
+    <section class="card">
+      <dl>
+        <dt>状态</dt><dd id="status" role="status" aria-live="polite">正在连接影院…</dd>
+        <dt>当前房间</dt><dd id="roomInfo">—</dd>
+        <dt>播放同步</dt><dd id="syncInfo">—</dd>
+        <dt>上次截图</dt><dd id="captureInfo">—</dd>
+      </dl>
+    </section>
+    <p class="hint card">这个页面只在本机运行：静音跟随房间进度播放，每 8 秒截一张 480p 画面发给陪看服务；不会上报播放进度，不会和 iPad 抢控制权，也不会删除任何文件。远程看片时保持此 Chrome 标签页开着即可（可后台静音）。</p>
+  </main>
+  <script src="/capture.js"></script>
+</body>
+</html>

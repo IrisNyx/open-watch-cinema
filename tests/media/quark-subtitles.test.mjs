@@ -88,3 +88,20 @@ test('extractQuarkSubtitles reads mov_text track over HTTP Range and builds VTT'
   const loaded = await createQuarkDialogueStore(join(dir, 'cache')).read('movie-id');
   assert.equal(loaded.cues.length, 2);
 });
+
+test('Quark dialogue store lists and removes cached subtitle files', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'quark-dialogue-cache-'));
+  try {
+    const store = createQuarkDialogueStore(join(dir, 'cache'));
+    await store.write('a'.repeat(24), { status: 'ready', cues: [] });
+    await store.write('b'.repeat(24), { status: 'ready', cues: [] });
+    const listed = await store.list();
+    assert.equal(listed.length, 2);
+    assert.deepEqual(listed.map((entry) => entry.id).sort(), ['a'.repeat(24), 'b'.repeat(24)]);
+    await store.remove('a'.repeat(24));
+    assert.deepEqual((await store.list()).map((entry) => entry.id), ['b'.repeat(24)]);
+    assert.equal(await store.read('a'.repeat(24)), null);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

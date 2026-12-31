@@ -1,6 +1,6 @@
 // 从夸克网盘提供的 MP4 里按 HTTP Range 取出内封 mov_text 字幕，避免为对白下载整部电影。
 // 只读取 moov 和各字幕 chunk 的极小区间（一部电影通常约 100 KB）。
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { quarkUpstreamHeaders } from './quark-stream.mjs';
 
@@ -366,5 +366,28 @@ export function createQuarkDialogueStore(directory) {
     memory.set(id, value);
     return value;
   }
-  return { read, write };
+  async function list() {
+    let entries;
+    try {
+      entries = await readdir(directory, { withFileTypes: true });
+    } catch (error) {
+      if (error?.code === 'ENOENT') return [];
+      throw error;
+    }
+    const out = [];
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      const match = /^([a-f0-9]{24})\.json$/.exec(entry.name);
+      if (!match) continue;
+      const info = await stat(cachePath(match[1])).catch(() => null);
+      if (info?.isFile()) out.push({ id: match[1], bytes: info.size });
+    }
+    return out;
+  }
+  async function remove(id) {
+    if (!/^[a-f0-9]{24}$/.test(String(id))) throw new TypeError('字幕缓存 ID 无效。');
+    memory.delete(id);
+    await rm(cachePath(id), { force: true });
+  }
+  return { read, write, list, remove };
 }

@@ -173,6 +173,17 @@ const viewingSettingsFields = document.querySelector('#viewingSettingsFields');
 const viewingSettingsRetry = document.querySelector('#viewingSettingsRetry');
 const shutdownCinemaButton = document.querySelector('#shutdownCinemaButton');
 const shutdownCinemaStatus = document.querySelector('#shutdownCinemaStatus');
+const storageOverviewEl = document.querySelector('#storageOverview');
+const storageStatusEl = document.querySelector('#storageStatus');
+const storageRefreshButton = document.querySelector('#storageRefresh');
+const storageCleanCachesButton = document.querySelector('#storageCleanCaches');
+const storageCard = document.querySelector('#storageCard');
+const remoteAccessCard = document.querySelector('#remoteAccessCard');
+const remoteAccessUrl = document.querySelector('#remoteAccessUrl');
+const remoteAccessToken = document.querySelector('#remoteAccessToken');
+const remoteAccessStatus = document.querySelector('#remoteAccessStatus');
+const openCapturePageButton = document.querySelector('#openCapturePage');
+const isLocalCinemaHost = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(location.hostname);
 const initialBufferSelect = document.querySelector('#initialBufferSelect');
 const filmProfile = document.querySelector('#filmProfile');
 const filmHeight = document.querySelector('#filmHeight');
@@ -670,14 +681,110 @@ async function openViewingSettings(page = 'viewing') {
     await Promise.all([aiConnect.refresh(), refreshAutomaticViewingSettings(), mcpResumePromptSettings.refresh()]);
   } else if (page === 'guide') {
     await loadViewingGuide();
+    await loadRemoteAccessCard();
   } else if (page === 'subtitles') {
     await subtitlePreferences.load();
   } else if (page === 'quick-messages') {
     await quickMessages.refresh();
   } else if (page === 'companion') {
     await companionSettings.refresh();
+  } else if (page === 'viewing') {
+    if (storageCard) storageCard.hidden = !isLocalCinemaHost;
+    if (!viewingDraftDirty && !viewingSettingsSaving) await loadViewingCadence().catch(() => {});
+    if (isLocalCinemaHost) await loadStorageOverview();
   } else if (!viewingDraftDirty && !viewingSettingsSaving) {
     await loadViewingCadence().catch(() => {});
+  }
+}
+
+async function loadRemoteAccessCard() {
+  if (!remoteAccessCard) return;
+  if (!isLocalCinemaHost) {
+    remoteAccessCard.hidden = true;
+    return;
+  }
+  remoteAccessCard.hidden = false;
+  if (remoteAccessStatus) remoteAccessStatus.textContent = '正在读取远程访问设置…';
+  try {
+    const data = await fetchJson('/api/remote-access/settings');
+    if (remoteAccessUrl) remoteAccessUrl.textContent = data.publicOrigin || '未配置';
+    if (remoteAccessToken) remoteAccessToken.textContent = data.accessToken || '—';
+    if (remoteAccessStatus) {
+      remoteAccessStatus.textContent = !data.enabled
+        ? '远程访问未启用。'
+        : data.tunnel?.running
+          ? '远程访问已启用，Cloudflare 影院隧道运行中。'
+          : '远程访问已配置，但 Cloudflare 影院隧道当前未运行。';
+    }
+  } catch (error) {
+    if (remoteAccessStatus) remoteAccessStatus.textContent = '读取远程访问设置失败：' + (error?.message || String(error));
+  }
+}
+
+const remoteViewingNote = (() => {
+  if (isLocalCinemaHost) return null;
+  const page = document.querySelector('.cinema-page');
+  if (!page) return null;
+  const note = document.createElement('div');
+  note.className = 'remote-viewing-note';
+  note.textContent = '远程观看：播放、暂停和拖动进度请只在这一台设备上操作，避免多端互相覆盖。';
+  page.prepend(note);
+  return note;
+})();
+
+function formatStorageBytes(value) {
+  const bytes = Math.max(0, Number(value) || 0);
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let amount = bytes / 1024;
+  let index = 0;
+  while (amount >= 1024 && index < units.length - 1) { amount /= 1024; index += 1; }
+  return `${amount >= 100 ? Math.round(amount) : amount >= 10 ? amount.toFixed(1) : amount.toFixed(2)} ${units[index]}`;
+}
+
+function renderStorageOverview(data) {
+  if (!storageOverviewEl) return;
+  storageOverviewEl.replaceChildren();
+  if (!data) {
+    const line = document.createElement('p');
+    line.textContent = '暂时读不到存储占用。';
+    storageOverviewEl.append(line);
+    return;
+  }
+  const addRow = (label, value, muted = false) => {
+    const row = document.createElement('div');
+    row.className = 'storage-row' + (muted ? ' is-muted' : '');
+    const left = document.createElement('span');
+    left.textContent = label;
+    const right = document.createElement('span');
+    right.textContent = value;
+    row.append(left, right);
+    storageOverviewEl.append(row);
+  };
+  addRow('影片源文件', `${formatStorageBytes(data.sourceBytes)} · 不可清理`);
+  addRow('观影包', `${formatStorageBytes(data.packageBytes)} · ${data.packageFilmCount || 0} 部 · 可清理/重准备`);
+  addRow('字幕文件', `${formatStorageBytes(data.subtitleBytes)} · 保留`);
+  addRow('夸克字幕缓存', `${formatStorageBytes(data.quarkCacheBytes)} · ${data.quarkCacheCount || 0} 个 · 可清理`);
+  addRow('临时下载残留', `${formatStorageBytes(data.tempBytes)} · ${data.tempDirs || 0} 个 · 可清理`);
+  addRow('聊天与小本本数据库', `${formatStorageBytes(data.databaseBytes)} · 不可清理`);
+  addRow('主题资源', `${formatStorageBytes(data.themesBytes)} · 静态`, true);
+  addRow('影院数据合计', formatStorageBytes(data.totalBytes));
+  if (data.diskTotalBytes !== null && data.diskTotalBytes !== undefined) {
+    addRow('磁盘可用空间', `${formatStorageBytes(data.diskFreeBytes)} / ${formatStorageBytes(data.diskTotalBytes)}`);
+  }
+  if (data.activeRoomId) {
+    addRow('提示', '当前有活动房间，对应影片的观影包与字幕缓存会被跳过', true);
+  }
+}
+
+async function loadStorageOverview() {
+  if (!storageOverviewEl) return;
+  storageOverviewEl.textContent = '正在读取存储占用…';
+  try {
+    renderStorageOverview(await fetchJson('/api/storage/overview'));
+  } catch (error) {
+    renderStorageOverview(null);
+    if (storageStatusEl) storageStatusEl.textContent = '读取存储占用失败：' + (error?.message || String(error));
   }
 }
 
@@ -1646,6 +1753,7 @@ const evidenceCanvas = document.createElement('canvas');
 let evidenceCaptureBusy = false;
 
 async function captureRoomEvidenceFrame() {
+  if (!isLocalCinemaHost) return;
   if (evidenceCaptureBusy || !activeRoom || activeRoom.status !== 'active') return;
   if (!roomIsWritable()) return;
   const item = currentMedia();
@@ -1674,12 +1782,16 @@ async function captureRoomEvidenceFrame() {
 }
 
 setInterval(() => {
-  if (activeRoom?.status === 'active' && currentMedia()?.remote) void captureRoomEvidenceFrame();
+  if (isLocalCinemaHost && activeRoom?.status === 'active' && currentMedia()?.remote) void captureRoomEvidenceFrame();
 }, 8000);
 videoPlayer.addEventListener('seeked', () => {
-  if (activeRoom?.status === 'active' && currentMedia()?.remote) {
+  if (isLocalCinemaHost && activeRoom?.status === 'active' && currentMedia()?.remote) {
     setTimeout(() => void captureRoomEvidenceFrame(), 120);
   }
+});
+
+openCapturePageButton?.addEventListener('click', () => {
+  window.open('/capture', '_blank', 'noopener');
 });
 
 function setSidebarOpen(open) {
@@ -3650,6 +3762,34 @@ for (const button of viewingSettingsDialog.querySelectorAll('[data-settings-page
 }
 viewingSettingsRetry.addEventListener('click', () => { void loadViewingCadence().catch(() => {}); });
 viewingSettingsClose.addEventListener('click', () => viewingSettingsDialog.close());
+storageRefreshButton?.addEventListener('click', () => {
+  if (storageStatusEl) storageStatusEl.textContent = '';
+  void loadStorageOverview();
+});
+storageCleanCachesButton?.addEventListener('click', async () => {
+  const prompt = '将清理可再生成的缓存：观影包、夸克字幕缓存、残留的临时下载目录。\n\n不会删除任何影片源文件、字幕文件，也不会删除聊天/小本本记录。观影包清理后需要重新准备才能再次使用。\n\n确定继续吗？';
+  if (!window.confirm(prompt)) return;
+  storageCleanCachesButton.disabled = true;
+  if (storageStatusEl) storageStatusEl.textContent = '正在清理缓存…';
+  try {
+    const result = await fetchJson('/api/storage/cleanup-caches', { method: 'POST' });
+    renderStorageOverview(result.overview);
+    const parts = [`已释放 ${formatStorageBytes(result.freedBytes)}`];
+    if (result.packages?.length) parts.push(`观影包 ${result.packages.length} 部`);
+    if (result.cacheFiles) parts.push(`字幕缓存 ${result.cacheFiles} 个`);
+    if (result.tempDirs) parts.push(`临时目录 ${result.tempDirs} 个`);
+    let message = parts.join(' · ');
+    if (result.skipped?.length) {
+      message += '；跳过：' + result.skipped.map((item) => `${item.title}（${item.reason}）`).join('、');
+    }
+    if (storageStatusEl) storageStatusEl.textContent = message;
+    if (result.packages?.length) void refreshLibrary();
+  } catch (error) {
+    if (storageStatusEl) storageStatusEl.textContent = '清理缓存失败：' + (error?.message || String(error));
+  } finally {
+    storageCleanCachesButton.disabled = false;
+  }
+});
 shutdownCinemaButton?.addEventListener('click', async () => {
   if (!window.confirm('确定要关闭影院服务吗？关闭后需要重新启动影院才能继续使用。')) return;
   shutdownCinemaButton.disabled = true;
@@ -3790,10 +3930,21 @@ sidebarMessageInput.addEventListener('keydown', (event) => {
 
 fullscreenButton.addEventListener('click', async () => {
   try {
-    if (document.fullscreenElement === cinemaWorkspace) await document.exitFullscreen();
-    else await cinemaWorkspace.requestFullscreen();
+    if (document.fullscreenElement === cinemaWorkspace) {
+      await document.exitFullscreen();
+    } else if (typeof cinemaWorkspace.requestFullscreen === 'function') {
+      await cinemaWorkspace.requestFullscreen();
+    } else if (typeof videoPlayer.webkitEnterFullscreen === 'function') {
+      videoPlayer.webkitEnterFullscreen();
+    } else {
+      setPlayerNotice('当前浏览器不支持网页全屏。', true);
+    }
   } catch (error) {
-    setPlayerNotice(`无法进入全屏：${error.message}`, true);
+    if (typeof videoPlayer.webkitEnterFullscreen === 'function') {
+      videoPlayer.webkitEnterFullscreen();
+    } else {
+      setPlayerNotice(`无法进入全屏：${error.message}`, true);
+    }
   } finally {
     fullscreenButton.blur();
   }

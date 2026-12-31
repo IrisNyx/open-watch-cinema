@@ -11,6 +11,9 @@ import { initializeFilmCleanup, previewRoomCleanup, deleteRoomWithNotebook } fro
 import { createSubtitleJob, createSubtitleJobs, subtitlePreferences } from './src/media/subtitle-jobs.mjs';
 import { deleteFilmSubtitles, inspectFilmSubtitles } from './src/media/media-subtitles.mjs';
 import { createRoomEvents } from './src/storage/room-events.mjs';
+import { directoryUsage, tempDownloadUsage, removeTempDownloadDirs } from './src/storage/storage-control.mjs';
+import { createRemoteAccess } from './src/storage/remote-access.mjs';
+import { spawn } from 'node:child_process';
 import {
   getWatchBridgeSettings, getWatchBridgeState, setWatchBridgeSettings,
   getWatchBridgeMode, setWatchBridgeMode, getChatBridgeSettings, setChatBridgeSettings, getChatBridgeLookaheadMs,
@@ -116,6 +119,76 @@ const quarkDialogueJobs = new Map();
 const quarkDialogueStatus = new Map();
 const remoteDownloadJobs = new Map();
 const roomEvidenceFrames = new Map();
+let remoteAccessConfig = null;
+try {
+  remoteAccessConfig = JSON.parse(await readFile(resolve(LOCAL_DATA_ROOT, 'remote-access.json'), 'utf8'));
+} catch (error) {
+  if (error?.code !== 'ENOENT') console.warn('远程访问配置读取失败：' + (error?.message || String(error)));
+}
+const remoteAccess = createRemoteAccess(remoteAccessConfig);
+const remoteLoginAttempts = new Map();
+let tunnelProcess = null;
+let tunnelRestartTimer = null;
+let tunnelStopping = false;
+
+function startCinemaTunnel() {
+  const tunnel = remoteAccess.config?.tunnel;
+  if (!remoteAccess.enabled || !tunnel?.enabled || tunnelProcess || tunnelStopping) return;
+  const configPath = String(tunnel.configPath || '');
+  const cloudflaredPath = String(tunnel.cloudflaredPath || '');
+  if (!configPath || !cloudflaredPath || !existsSync(configPath) || !existsSync(cloudflaredPath)) {
+    console.warn('影院隧道未启动：缺少 cloudflared 或配置文件。');
+    return;
+  }
+  const args = ['tunnel', '--config', configPath, '--metrics', `127.0.0.1:${Number(tunnel.metricsPort) || 20248}`, '--loglevel', 'warn', 'run'];
+  let child;
+  try {
+    child = spawn(cloudflaredPath, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+  } catch (error) {
+    console.warn('影院隧道启动失败：' + (error?.message || String(error)));
+    return;
+  }
+  tunnelProcess = child;
+  child.stderr?.on('data', (chunk) => {
+    const text = String(chunk).trim();
+    if (text) console.log('[cinema-tunnel] ' + text.slice(0, 1000));
+  });
+  child.once('error', (error) => {
+    if (tunnelProcess === child) tunnelProcess = null;
+    console.warn('影院隧道进程错误：' + (error?.message || String(error)));
+  });
+  child.once('exit', (code, signal) => {
+    if (tunnelProcess === child) tunnelProcess = null;
+    if (shuttingDown || tunnelStopping) return;
+    console.warn(`影院隧道退出（${code ?? signal ?? 'unknown'}），3 秒后重试…`);
+    if (tunnelRestartTimer) clearTimeout(tunnelRestartTimer);
+    tunnelRestartTimer = setTimeout(() => { tunnelRestartTimer = null; startCinemaTunnel(); }, 3000);
+    tunnelRestartTimer.unref?.();
+  });
+  console.log(`Cinema tunnel starting: ${remoteAccess.publicOrigin}`);
+}
+
+async function stopCinemaTunnel() {
+  tunnelStopping = true;
+  if (tunnelRestartTimer) {
+    clearTimeout(tunnelRestartTimer);
+    tunnelRestartTimer = null;
+  }
+  const child = tunnelProcess;
+  tunnelProcess = null;
+  if (!child) return;
+  await new Promise((resolve) => {
+    let settled = false;
+    const finish = () => { if (settled) return; settled = true; resolve(); };
+    child.once('exit', finish);
+    try { child.kill(); } catch { finish(); return; }
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch { /* ignore */ }
+      finish();
+    }, 1500);
+    timer.unref?.();
+  });
+}
 
 function recordRoomEvidenceFrame(roomId, frame) {
   const list = roomEvidenceFrames.get(roomId) || [];
@@ -139,6 +212,9 @@ const JSON_BODY_LIMIT = 64 * 1024;
 const STATIC_FILES = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
+  ['/remote-login', ['remote-login.html', 'text/html; charset=utf-8']],
+  ['/capture', ['capture.html', 'text/html; charset=utf-8']],
+  ['/capture.js', ['capture.js', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/letterbox.js', ['letterbox.js', 'text/javascript; charset=utf-8']],
   ['/theme-manager.js', ['theme-manager.js', 'text/javascript; charset=utf-8']],
@@ -907,10 +983,76 @@ function localLibraryRequest(request) {
     && (!origin || origin === 'http://' + host) && request.headers['sec-fetch-site'] !== 'cross-site';
 }
 
+function authenticatedRemoteRequest(request) {
+  return remoteAccess.isPublicRequest(request) && remoteAccess.isAuthenticated(request);
+}
+
+function viewerRequest(request) {
+  return localLibraryRequest(request) || authenticatedRemoteRequest(request);
+}
+
 function allowAutomaticViewingTrigger(request, response) {
-  if (localLibraryRequest(request) || !automaticViewingEnabled()) return true;
+  if (viewerRequest(request) || !automaticViewingEnabled()) return true;
   sendJson(response, 403, { error: '请在本机影院操作连续观影。' });
   return false;
+}
+
+function safeNextPath(value) {
+  const text = typeof value === 'string' ? value : '/';
+  return text.startsWith('/') && !text.startsWith('//') && !text.startsWith('/remote-login') ? text : '/';
+}
+
+function remoteLoginIp(request) {
+  return String(request.headers['cf-connecting-ip'] || request.socket?.remoteAddress || 'unknown');
+}
+
+function remoteLoginRateAllowed(request) {
+  const ip = remoteLoginIp(request);
+  const now = Date.now();
+  const state = remoteLoginAttempts.get(ip);
+  if (state && state.resetAt > now && state.count >= 10) return false;
+  if (state && state.resetAt <= now) remoteLoginAttempts.delete(ip);
+  while (remoteLoginAttempts.size > 500) remoteLoginAttempts.delete(remoteLoginAttempts.keys().next().value);
+  return true;
+}
+
+function noteRemoteLoginFailure(request) {
+  const ip = remoteLoginIp(request);
+  const now = Date.now();
+  const state = remoteLoginAttempts.get(ip);
+  if (!state || state.resetAt <= now) remoteLoginAttempts.set(ip, { count: 1, resetAt: now + 10 * 60 * 1000 });
+  else state.count += 1;
+}
+
+function clearRemoteLoginFailures(request) {
+  remoteLoginAttempts.delete(remoteLoginIp(request));
+}
+
+async function handleRemoteLogin(request, response) {
+  if (!remoteAccess.enabled) {
+    sendJson(response, 404, { error: '远程访问未启用。' });
+    return;
+  }
+  if (!remoteLoginRateAllowed(request)) {
+    sendJson(response, 429, { error: '尝试次数过多，请稍后再试。' });
+    return;
+  }
+  let body;
+  try {
+    body = await readJsonBody(request, 8 * 1024);
+  } catch {
+    sendJson(response, 400, { error: '登录请求无效。' });
+    return;
+  }
+  if (!remoteAccess.verifyToken(body?.token)) {
+    noteRemoteLoginFailure(request);
+    sendJson(response, 401, { error: '口令不正确。' });
+    return;
+  }
+  clearRemoteLoginFailures(request);
+  response.setHeader('set-cookie', remoteAccess.issueSessionCookie());
+  response.setHeader('cache-control', 'no-store');
+  sendJson(response, 200, { ok: true, next: safeNextPath(body?.next) });
 }
 
 function automaticViewingEnabled() {
@@ -941,6 +1083,155 @@ async function mediaDeletePreview(item) {
   const records = getMediaCascadeSummary(database, item.id);
   return { mediaId: item.id, title: item.title, usage, records, token: preview.token,
     busy: Boolean(records.activeSessionCount || activeJobForMedia(item.id) || activeAiJobForMedia(item.id) || subtitleJobs.active(item.id)) };
+}
+
+async function storageOverview() {
+  const active = getActiveSession(database);
+  let localFilmCount = 0;
+  let packageFilmCount = 0;
+  let sourceBytes = 0;
+  let packageBytes = 0;
+  let subtitleBytes = 0;
+  for (const item of [...mediaById.values()]) {
+    if (item.remote || !item.absolutePath) continue;
+    try {
+      const usage = await filmLibrary.spaceUsage(item.id);
+      sourceBytes += Number(usage.videoBytes) || 0;
+      packageBytes += Number(usage.packageBytes) || 0;
+      subtitleBytes += Number(usage.subtitleBytes) || 0;
+      localFilmCount += 1;
+      if (Number(usage.packageBytes) > 0) packageFilmCount += 1;
+    } catch {
+      // 影片文件正在变动或已移除时，忽略这一项的统计。
+    }
+  }
+  const [quarkCache, tempUsage, themeUsage, dbInfo, disk] = await Promise.all([
+    quarkDialogueStore.list().catch(() => []),
+    tempDownloadUsage(MEDIA_ROOT).catch(() => ({ bytes: 0, dirs: 0 })),
+    directoryUsage(join(LOCAL_DATA_ROOT, 'themes')).catch(() => ({ bytes: 0 })),
+    stat(databasePath).catch(() => ({ size: 0 })),
+    statfs(MEDIA_ROOT).catch(() => null)
+  ]);
+  const quarkCacheBytes = quarkCache.reduce((sum, entry) => sum + entry.bytes, 0);
+  const databaseBytes = Number(dbInfo?.size) || 0;
+  const themesBytes = Number(themeUsage?.bytes) || 0;
+  const cleanableBytes = packageBytes + quarkCacheBytes + tempUsage.bytes;
+  const totalBytes = sourceBytes + packageBytes + subtitleBytes + databaseBytes + quarkCacheBytes
+    + tempUsage.bytes + themesBytes;
+  let diskFreeBytes = null;
+  let diskTotalBytes = null;
+  if (disk) {
+    const bsize = Number(disk.bsize);
+    diskFreeBytes = Number(disk.bavail) * bsize;
+    diskTotalBytes = Number(disk.blocks) * bsize;
+  }
+  return {
+    generatedAt: new Date().toISOString(),
+    activeRoomId: active?.id || null,
+    activeMediaId: active?.mediaId || null,
+    localFilmCount,
+    packageFilmCount,
+    sourceBytes,
+    packageBytes,
+    subtitleBytes,
+    databaseBytes,
+    quarkCacheBytes,
+    quarkCacheCount: quarkCache.length,
+    tempBytes: tempUsage.bytes,
+    tempDirs: tempUsage.dirs,
+    themesBytes,
+    cleanableBytes,
+    totalBytes,
+    diskFreeBytes,
+    diskTotalBytes
+  };
+}
+
+async function clearCinemaCaches() {
+  const active = getActiveSession(database);
+  const activeId = active?.mediaId || null;
+  const skipped = [];
+  const packages = [];
+  let freedBytes = 0;
+  let latestCatalog = null;
+  for (const item of [...mediaById.values()]) {
+    if (item.remote || !item.absolutePath) continue;
+    if (item.id === activeId) {
+      skipped.push({ title: item.title, reason: '当前房间正在使用' });
+      continue;
+    }
+    if (filesystemEdits.has(item.id) || activeJobForMedia(item.id) || activeAiJobForMedia(item.id) || subtitleJobs.active(item.id)) {
+      skipped.push({ title: item.title, reason: '正在处理中' });
+      continue;
+    }
+    let usage;
+    try {
+      usage = await filmLibrary.spaceUsage(item.id);
+    } catch {
+      continue;
+    }
+    if (!Number(usage.packageBytes)) continue;
+    filesystemEdits.add(item.id);
+    try {
+      latestCatalog = await filmLibrary.releaseSpace(item.id, 'package', { revision: usage.revision });
+      freedBytes += Number(usage.packageBytes) || 0;
+      packages.push({ id: item.id, title: item.title, bytes: Number(usage.packageBytes) || 0 });
+    } catch (error) {
+      skipped.push({ title: item.title, reason: error?.message || String(error) });
+    } finally {
+      filesystemEdits.delete(item.id);
+    }
+  }
+  if (latestCatalog) acceptCatalog(latestCatalog);
+  let cacheEntries = [];
+  try { cacheEntries = await quarkDialogueStore.list(); } catch { cacheEntries = []; }
+  let cacheFiles = 0;
+  let cacheChanged = false;
+  for (const entry of cacheEntries) {
+    if (entry.id === activeId) {
+      skipped.push({ title: '当前房间的字幕缓存', reason: '正在使用' });
+      continue;
+    }
+    if (quarkDialogueJobs.has(entry.id)) {
+      skipped.push({ title: '字幕缓存 ' + entry.id.slice(0, 8), reason: '正在提取' });
+      continue;
+    }
+    try {
+      await quarkDialogueStore.remove(entry.id);
+      quarkDialogueStatus.delete(entry.id);
+      freedBytes += entry.bytes;
+      cacheFiles += 1;
+      cacheChanged = true;
+    } catch (error) {
+      skipped.push({ title: '字幕缓存 ' + entry.id.slice(0, 8), reason: error?.message || String(error) });
+    }
+  }
+  const activeDownloads = [...remoteDownloadJobs.values()].filter((job) => ['queued', 'processing'].includes(job.status));
+  let tempBytes = 0;
+  let tempDirs = 0;
+  if (activeDownloads.length) {
+    skipped.push({ title: '残留临时下载文件', reason: '有片源正在下载' });
+  } else {
+    try {
+      const removed = await removeTempDownloadDirs(MEDIA_ROOT);
+      tempBytes = removed.bytes;
+      tempDirs = removed.dirs;
+      freedBytes += removed.bytes;
+    } catch (error) {
+      skipped.push({ title: '残留临时下载文件', reason: error?.message || String(error) });
+    }
+  }
+  if (packages.length || cacheChanged) roomEvents.publish('library-changed');
+  return {
+    ok: true,
+    freedBytes,
+    packages,
+    cacheFiles,
+    tempBytes,
+    tempDirs,
+    skipped,
+    overview: await storageOverview()
+  };
 }
 
 function assertFilmReadyForJob(item) {
@@ -1204,6 +1495,41 @@ if (request.method === 'POST' && pathname === '/api/system/shutdown') {
   }
   sendJson(response, 200, { ok: true, stopping: true });
   setTimeout(() => { void shutdown(); }, 120);
+  return true;
+}
+if (request.method === 'GET' && pathname === '/api/storage/overview') {
+  if (!localLibraryRequest(request)) {
+    sendJson(response, 403, { error: '请在本机影院查看存储占用。' });
+    return true;
+  }
+  sendJson(response, 200, await storageOverview());
+  return true;
+}
+if (request.method === 'POST' && pathname === '/api/storage/cleanup-caches') {
+  if (!localLibraryRequest(request)) {
+    sendJson(response, 403, { error: '请在本机影院清理缓存。' });
+    return true;
+  }
+  sendJson(response, 200, await clearCinemaCaches());
+  return true;
+}
+if (request.method === 'GET' && pathname === '/api/remote-access/settings') {
+  if (!localLibraryRequest(request)) {
+    sendJson(response, 403, { error: '请在本机影院查看远程访问设置。' });
+    return true;
+  }
+  const tunnel = remoteAccess.config?.tunnel || {};
+  sendJson(response, 200, {
+    enabled: remoteAccess.enabled,
+    publicOrigin: remoteAccess.publicOrigin,
+    accessToken: remoteAccess.config?.accessToken || '',
+    captureUrl: 'http://127.0.0.1:4182/capture',
+    tunnel: {
+      enabled: Boolean(tunnel.enabled),
+      running: Boolean(tunnelProcess),
+      configPath: tunnel.configPath || ''
+    }
+  });
   return true;
 }
 if (pathname === '/api/mcp-resume-prompt' && ['GET', 'POST'].includes(request.method)) {
@@ -3050,6 +3376,38 @@ const server = http.createServer(async (request, response) => {
     const url = new URL(request.url || '/', `http://${HOST}:${PORT}`);
     const pathname = url.pathname;
 
+    if (remoteAccess.isPublicRequest(request)) {
+      if (request.method === 'GET' && pathname === '/remote-login') {
+        await serveStatic('/remote-login', response);
+        return;
+      }
+      if (request.method === 'POST' && pathname === '/api/remote/login') {
+        await handleRemoteLogin(request, response);
+        return;
+      }
+      if (!remoteAccess.isAuthenticated(request)) {
+        if (pathname.startsWith('/api/')) {
+          sendJson(response, 401, { error: '请先登录远程影院。' });
+          return;
+        }
+        const next = safeNextPath(pathname + (url.search || ''));
+        response.writeHead(302, {
+          location: '/remote-login?next=' + encodeURIComponent(next),
+          'cache-control': 'no-store'
+        });
+        response.end();
+        return;
+      }
+      if (!remoteAccess.verifyOrigin(request)) {
+        sendJson(response, 403, { error: '来源校验失败。' });
+        return;
+      }
+      if (pathname === '/capture' || pathname === '/capture.js') {
+        sendJson(response, 403, { error: '陪看采集页仅限本机使用。' });
+        return;
+      }
+    }
+
     const guarded = /^\/api\/media\/([a-f0-9]{24})(?:\/|$)/.exec(pathname);
     if (request.method !== 'GET' && guarded && filesystemEdits.has(guarded[1])) {
       sendJson(response, 409, { error: '影片正在整理，请稍后重试。' });
@@ -3074,6 +3432,8 @@ server.listen(PORT, HOST, () => {
   chatScreening?.start(url);
   companionService?.start(url);
   void notifyGatewayCinemaState(true);
+  if (remoteAccess.enabled) console.log(`Remote: ${remoteAccess.publicOrigin}`);
+  startCinemaTunnel();
   console.log('');
   console.log('Open Watch Cinema is ready.');
   console.log(`Open: ${url}`);
@@ -3098,6 +3458,7 @@ async function shutdown() {
   clearInterval(catalogTimer);
   await Promise.all([codexScreening.close(), chatScreening?.close(), companionService?.close()]);
   await notifyGatewayCinemaState(false);
+  await stopCinemaTunnel();
   roomEvents.close();
   server.close(() => {
     aiActivity.close();
