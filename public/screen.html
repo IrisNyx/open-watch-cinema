@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <title>大屏放映端 · 影院</title>
+  <style>
+    :root { color-scheme: dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; }
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #000; color: #e8f0fa; }
+    #stage { position: fixed; inset: 0; background: #000; }
+    #screenVideo { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
+    #danmakuLayer { position: absolute; inset: 6% 2% 22%; overflow: hidden; pointer-events: none; z-index: 5; }
+    .danmaku {
+      position: absolute; left: 100%; display: inline-flex; align-items: baseline; gap: 0.35em;
+      width: max-content; max-width: 78vw; padding: 0.26rem 0.72rem; border-radius: 999px;
+      border: 1px solid rgba(212, 227, 238, 0.42);
+      background: linear-gradient(155deg, rgba(156, 180, 198, 0.38), rgba(62, 84, 102, 0.46) 55%, rgba(124, 150, 170, 0.36));
+      color: #f0f6fb; font-size: clamp(1rem, 1.7vw, 1.7rem); line-height: 1.3;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      animation: danmaku-travel 12s linear forwards; will-change: transform;
+    }
+    .danmaku b { color: #d5e4f2; font-weight: 700; flex: none; }
+    .danmaku.from-ai { border-color: rgba(150, 204, 240, 0.5); }
+    .danmaku.from-ai b { color: #9dc9ea; }
+    .danmaku.from-user b { color: #f0d6b5; }
+    @keyframes danmaku-travel { from { transform: translateX(0); } to { transform: translateX(calc(-100vw - 100%)); } }
+    #interactionLayer { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 6; }
+    .interaction-effect { display: grid; justify-items: center; gap: 0.4rem; padding: 0.6rem 1.2rem; border-radius: 20px; background: rgba(8, 14, 26, 0.58); animation: interaction-pop 2.4s ease both; }
+    .interaction-icon { font-size: clamp(4rem, 9vw, 7rem); line-height: 1.15; animation: interaction-wiggle 1.4s ease both; }
+    .interaction-caption { font-size: clamp(1rem, 1.8vw, 1.6rem); color: #e8f0fa; text-shadow: 0 2px 8px #000; }
+    @keyframes interaction-pop { 0% { opacity: 0; transform: scale(.7) translateY(18px); } 12% { opacity: 1; transform: scale(1.04) translateY(0); } 82% { opacity: 1; } 100% { opacity: 0; transform: scale(1) translateY(-10px); } }
+    @keyframes interaction-wiggle { 0% { transform: rotate(-8deg) scale(.9); } 30% { transform: rotate(7deg) scale(1.08); } 60% { transform: rotate(-4deg) scale(1); } 100% { transform: rotate(0) scale(1); } }
+    #subtitleLayer { position: absolute; left: 50%; bottom: max(5.5%, 28px); transform: translateX(-50%); width: min(90%, 1100px); text-align: center; pointer-events: none; z-index: 7; }
+    .subtitle-line { display: inline-block; margin: 0.12em 0; padding: 0.14em 0.5em; border-radius: 6px; background: rgba(0, 0, 0, 0.62); color: #fff; font-size: clamp(1.05rem, 2.15vw, 2.2rem); font-weight: 600; line-height: 1.45; text-shadow: 0 1px 3px #000; }
+    .overlay { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; background: rgba(2, 5, 11, 0.72); padding: 24px; text-align: center; }
+    .overlay[hidden] { display: none; }
+    .overlay-card { max-width: 560px; display: grid; gap: 12px; justify-items: center; }
+    .overlay-card h1 { margin: 0; font-size: clamp(1.4rem, 3vw, 2.2rem); letter-spacing: 0.06em; }
+    .overlay-card p { margin: 0; color: #a9bdd2; font-size: clamp(0.9rem, 1.5vw, 1.05rem); line-height: 1.6; }
+    .overlay-card button { min-height: 48px; padding: 0 22px; border: 0; border-radius: 12px 5px 12px 5px; background: linear-gradient(135deg, #aecfe6, #8fa3d6); color: #06101d; font-size: 1rem; font-weight: 700; cursor: pointer; }
+    #topBar { position: absolute; top: 0; left: 0; right: 0; z-index: 15; display: flex; align-items: center; gap: 12px; padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 14px max(14px, env(safe-area-inset-left)); background: linear-gradient(180deg, rgba(2, 5, 10, 0.82), transparent); transition: opacity 220ms ease; }
+    #topBar.auto-hidden { opacity: 0; pointer-events: none; }
+    #topBar .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+    #topBar select, #topBar button { min-height: 36px; padding: 0 10px; border-radius: 9px; border: 1px solid rgba(154, 186, 214, 0.36); background: rgba(10, 18, 32, 0.82); color: #e8f0fa; font-size: 0.82rem; }
+    #topBar select { max-width: 180px; }
+    #topBar button { cursor: pointer; }
+    #statusText { position: absolute; left: 14px; bottom: 10px; z-index: 14; margin: 0; color: rgba(220, 234, 248, 0.72); font-size: 0.78rem; text-shadow: 0 1px 3px #000; }
+    #statusText.error { color: #ffb7ae; }
+    @media (prefers-reduced-motion: reduce) { .danmaku { animation-duration: 1ms; } .interaction-effect, .interaction-icon { animation-duration: 1ms; } }
+  </style>
+</head>
+<body>
+  <main id="stage">
+    <video id="screenVideo" playsinline preload="auto"></video>
+    <div id="danmakuLayer" aria-hidden="true"></div>
+    <div id="interactionLayer" aria-hidden="true"></div>
+    <div id="subtitleLayer" aria-live="off"></div>
+    <div id="topBar">
+      <span class="title" id="screenTitle">等待房间…</span>
+      <select id="screenAudioSelect" aria-label="音轨" hidden></select>
+      <button type="button" id="screenFullscreenButton">全屏</button>
+    </div>
+    <p id="statusText" role="status"></p>
+    <section id="idleOverlay" class="overlay">
+      <div class="overlay-card">
+        <h1>大屏放映端</h1>
+        <p id="idleMessage">等待手机端开启房间…<br>打开「影院设置 → 多端模式」里的手机遥控端，选择影片并开房。</p>
+      </div>
+    </section>
+    <section id="startOverlay" class="overlay" hidden>
+      <div class="overlay-card">
+        <h1>点击开始放映</h1>
+        <p>浏览器需要一次点击才能自动播放并出声。点击任意位置开始跟随房间放映。</p>
+      </div>
+    </section>
+  </main>
+  <script src="/screen.js"></script>
+</body>
+</html>

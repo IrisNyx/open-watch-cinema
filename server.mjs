@@ -219,6 +219,10 @@ const STATIC_FILES = new Map([
   ['/remote-login', ['remote-login.html', 'text/html; charset=utf-8']],
   ['/capture', ['capture.html', 'text/html; charset=utf-8']],
   ['/capture.js', ['capture.js', 'text/javascript; charset=utf-8']],
+  ['/screen', ['screen.html', 'text/html; charset=utf-8']],
+  ['/screen.js', ['screen.js', 'text/javascript; charset=utf-8']],
+  ['/remote', ['remote.html', 'text/html; charset=utf-8']],
+  ['/remote.js', ['remote.js', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/letterbox.js', ['letterbox.js', 'text/javascript; charset=utf-8']],
   ['/theme-manager.js', ['theme-manager.js', 'text/javascript; charset=utf-8']],
@@ -513,8 +517,10 @@ function publicMediaItem(item) {
       url: `/api/media/${item.id}/subtitles/quark-dialogue`
     });
   }
+  const durationValue = Number(source?.durationMs ?? item.durationMs);
   return {
     ...item,
+    durationMs: Number.isFinite(durationValue) && durationValue > 0 ? durationValue : null,
     ...(remote && {
       compatibilityStatus: 'ready',
       remote: {

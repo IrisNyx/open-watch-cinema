@@ -183,6 +183,8 @@ const remoteAccessUrl = document.querySelector('#remoteAccessUrl');
 const remoteAccessToken = document.querySelector('#remoteAccessToken');
 const remoteAccessStatus = document.querySelector('#remoteAccessStatus');
 const openCapturePageButton = document.querySelector('#openCapturePage');
+const openScreenPageButton = document.querySelector('#openScreenPage');
+const openRemotePageButton = document.querySelector('#openRemotePage');
 const isLocalCinemaHost = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(location.hostname);
 const initialBufferSelect = document.querySelector('#initialBufferSelect');
 const filmProfile = document.querySelector('#filmProfile');
@@ -663,6 +665,7 @@ function showSettingsPage(page) {
   document.querySelector('#settingsNames').hidden = page !== 'names';
   document.querySelector('#settingsViewing').hidden = page !== 'viewing';
   document.querySelector('#settingsConnect').hidden = page !== 'connect';
+  document.querySelector('#settingsMulti').hidden = page !== 'multi';
   document.querySelector('#settingsGuide').hidden = page !== 'guide';
   document.querySelector('#settingsSubtitles').hidden = page !== 'subtitles';
   document.querySelector('#settingsQuickMessages').hidden = page !== 'quick-messages';
@@ -681,9 +684,10 @@ async function openViewingSettings(page = 'viewing') {
     })]);
   } else if (page === 'connect') {
     await Promise.all([aiConnect.refresh(), refreshAutomaticViewingSettings(), mcpResumePromptSettings.refresh()]);
+  } else if (page === 'multi') {
+    await loadRemoteAccessCard();
   } else if (page === 'guide') {
     await loadViewingGuide();
-    await loadRemoteAccessCard();
   } else if (page === 'subtitles') {
     await subtitlePreferences.load();
   } else if (page === 'quick-messages') {
@@ -700,6 +704,7 @@ async function openViewingSettings(page = 'viewing') {
 }
 
 async function loadRemoteAccessCard() {
+  if (openCapturePageButton) openCapturePageButton.hidden = !isLocalCinemaHost;
   if (!remoteAccessCard) return;
   if (!isLocalCinemaHost) {
     remoteAccessCard.hidden = true;
@@ -1903,6 +1908,12 @@ videoPlayer.addEventListener('seeked', () => {
 
 openCapturePageButton?.addEventListener('click', () => {
   window.open('/capture', '_blank', 'noopener');
+});
+openScreenPageButton?.addEventListener('click', () => {
+  window.open('/screen', '_blank', 'noopener');
+});
+openRemotePageButton?.addEventListener('click', () => {
+  window.open('/remote', '_blank', 'noopener');
 });
 
 function setSidebarOpen(open) {

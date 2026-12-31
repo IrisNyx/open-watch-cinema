@@ -539,6 +539,7 @@
         <button type="button" data-settings-page="quick-messages" aria-controls="settingsQuickMessages" aria-pressed="false">快捷消息</button>
         <button type="button" data-settings-page="connect" aria-controls="settingsConnect" aria-pressed="false">连接 AI</button>
         <button type="button" data-settings-page="companion" aria-controls="settingsCompanion" aria-pressed="false">观影同伴</button>
+        <button type="button" data-settings-page="multi" aria-controls="settingsMulti" aria-pressed="false">多端模式</button>
         <button type="button" data-settings-page="guide" aria-controls="settingsGuide" aria-pressed="false">观影指南</button>
       </nav>
       <section id="settingsNames" class="cinema-settings-page" aria-label="名字与档案">
@@ -1075,18 +1076,22 @@
           </div>
         </form>
       </section>
-      <section id="settingsGuide" class="cinema-settings-page" aria-label="观影指南" hidden>
-        <article id="viewingGuideContent" class="settings-card"></article>
-        <p id="viewingGuideStatus" role="status"></p>
-        <button type="button" id="viewingGuideRetry" class="room-button" hidden>重新读取指南</button>
+      <section id="settingsMulti" class="cinema-settings-page" aria-label="多端模式" hidden>
+        <section class="settings-section settings-card" aria-labelledby="multiDeviceHeading">
+          <h3 id="multiDeviceHeading">大屏放映端 / 手机遥控端</h3>
+          <p>大屏放映端只负责播放、字幕、弹幕和互动；手机遥控端负责聊天、发弹幕、互动和控制播放进度。两边打开同一个房间即可配合使用。</p>
+          <div class="settings-actions">
+            <button type="button" id="openScreenPage" class="room-button">打开大屏放映端</button>
+            <button type="button" id="openRemotePage" class="room-button">打开手机遥控端</button>
+            <button type="button" id="openCapturePage" class="room-button">打开本机陪看采集页</button>
+          </div>
+          <p class="settings-feedback">大屏地址：<code>/screen</code> · 手机地址：<code>/remote</code></p>
+        </section>
         <section id="remoteAccessCard" class="settings-section settings-card" aria-labelledby="remoteAccessHeading" hidden>
           <h3 id="remoteAccessHeading">远程观看（iPad）</h3>
           <p>公网地址：<code id="remoteAccessUrl">—</code></p>
           <p>访问口令：<code id="remoteAccessToken">—</code>（只在本机显示；iPad 首次打开时会要求输入）</p>
-          <p>iPad 只负责看片、进度和聊天；画面截图由本机 Chrome 的陪看采集页提供。远程看片时请在本机打开采集页并保持标签页开启。</p>
-          <div class="settings-actions">
-            <button type="button" id="openCapturePage" class="room-button">打开本机陪看采集页</button>
-          </div>
+          <p>远程看片时本机保持影院服务运行即可；如果大屏放映端不在本机，本机请打开陪看采集页并保持标签页开启。</p>
           <p id="remoteAccessStatus" class="settings-feedback" role="status"></p>
         </section>
         <section class="settings-section settings-card" aria-labelledby="cinemaServiceHeading">
@@ -1097,6 +1102,11 @@
           </div>
           <p id="shutdownCinemaStatus" class="settings-feedback" role="status"></p>
         </section>
+      </section>
+      <section id="settingsGuide" class="cinema-settings-page" aria-label="观影指南" hidden>
+        <article id="viewingGuideContent" class="settings-card"></article>
+        <p id="viewingGuideStatus" role="status"></p>
+        <button type="button" id="viewingGuideRetry" class="room-button" hidden>重新读取指南</button>
       </section>
     </dialog>
 
