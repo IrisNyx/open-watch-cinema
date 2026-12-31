@@ -45,6 +45,15 @@
     #roomTitle { margin: 6px 0 0; color: var(--silver-muted); font-size: 0.84rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #status { margin: 3px 0 0; min-height: 1.1em; color: #8fd0b2; font-size: 0.76rem; }
     #status.error { color: #ffb7ae; }
+    .remote-preview-banner {
+      flex: none;
+      padding: 6px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left));
+      border-bottom: 1px solid rgba(199, 139, 92, 0.32);
+      background: rgba(199, 139, 92, 0.16);
+      color: var(--amber-light);
+      font-size: 0.76rem;
+      text-align: center;
+    }
 
     #remoteMain {
       flex: 1;
@@ -206,6 +215,7 @@
     <p id="roomTitle">正在连接影院…</p>
     <p id="status" role="status" aria-live="polite"></p>
   </header>
+  <div id="previewBanner" class="remote-preview-banner" hidden>开房界面预览 · 不会创建真实房间，也不会写入影院记录</div>
   <main id="remoteMain">
     <section id="idlePanel" class="remote-panel">
       <div class="settings-section settings-card">
@@ -347,6 +357,6 @@
       </div>
     </section>
   </dialog>
-  <script src="/remote.js?v=20270101-7"></script>
+  <script src="/remote.js?v=20270101-8"></script>
 </body>
 </html>

@@ -2,6 +2,7 @@
 (() => {
   const roomTitleEl = document.getElementById('roomTitle');
   const statusEl = document.getElementById('status');
+  const previewBanner = document.getElementById('previewBanner');
   const idlePanel = document.getElementById('idlePanel');
   const controlPanel = document.getElementById('controlPanel');
   const filmSelect = document.getElementById('filmSelect');
@@ -93,6 +94,7 @@
   let interactionsEnabled = false;
   let lastInteractionsCheck = 0;
   let lastMessagesRenderKey = '';
+  let previewMode = new URLSearchParams(location.search).get('preview') === 'room';
   let screenState = { fullscreen: false, command: null };
   let fullscreenPending = null;
   let fullscreenPendingAt = 0;
@@ -344,8 +346,8 @@
     for (const button of interactionButtons) button.disabled = !interactionsEnabled || actionBusy;
     sendButton.disabled = actionBusy;
     endRoomButton.disabled = actionBusy;
-    endRoomButton.textContent = inRoom ? '结束房间' : '结束配对放映';
-    endRoomButton.setAttribute('aria-label', inRoom ? '结束房间' : '结束配对放映');
+    endRoomButton.textContent = previewMode ? '退出开房界面预览' : (inRoom ? '结束房间' : '结束配对放映');
+    endRoomButton.setAttribute('aria-label', previewMode ? '退出开房界面预览' : (inRoom ? '结束房间' : '结束配对放映'));
     screenFullscreenButton.disabled = actionBusy || fullscreenPending !== null;
     screenFullscreenButton.textContent = fullscreenPending === 'enter' ? '正在全屏…'
       : fullscreenPending === 'exit' ? '正在退出全屏…'
@@ -443,10 +445,11 @@
     }
     const selected = films.find((item) => item.id === filmSelect.value);
     librarySelected.textContent = selected ? `已选：${selected.title || selected.id}` : '请选择一部影片';
-    const disabled = !selected || Boolean(activeRoom) || actionBusy;
+    const disabled = !selected || Boolean(activeRoom) || actionBusy || previewMode;
     libraryPairButton.disabled = disabled;
     libraryRoomButton.disabled = disabled;
-    if (activeRoom) setLibraryNotice('请先结束当前房间，再切换影片。', true);
+    if (previewMode) setLibraryNotice('开房界面预览中；不会真正开始放映或创建房间。');
+    else if (activeRoom) setLibraryNotice('请先结束当前房间，再切换影片。', true);
     else if (solo) setLibraryNotice('正在配对放映；选另一部影片后点「配对放映」即可切换。');
     else setLibraryNotice('');
   }
@@ -510,6 +513,58 @@
     }
     media = item || null;
     durationMs = Number(media?.durationMs) || 0;
+  }
+
+  async function loadRoomPreview() {
+    previewBanner.hidden = false;
+    try {
+      const [roomsPayload, mediaPayload, profile] = await Promise.all([
+        fetchJson('/api/rooms'),
+        fetchJson('/api/media'),
+        fetchJson('/api/participants/viewer').catch(() => null)
+      ]);
+      if (profile) viewerName = profile.name || profile.displayName || 'user';
+      const items = (mediaPayload.items || []).filter((item) => item.compatibilityStatus === 'ready' || item.remote);
+      for (const item of mediaPayload.items || []) mediaCache.set(item.id, item);
+      films = items;
+      filmsLoaded = true;
+      const ended = (roomsPayload.rooms || [])
+        .filter((room) => room.status === 'ended')
+        .sort((a, b) => (new Date(b.openedAt || 0).getTime() || 0) - (new Date(a.openedAt || 0).getTime() || 0));
+      const archive = ended[0] || null;
+      let seedMessages = [];
+      const mediaId = archive?.mediaId || items[0]?.id || '';
+      const mediaTitle = archive?.mediaTitle || items[0]?.title || '预览影片';
+      if (archive) {
+        try {
+          const payload = await fetchJson(`/api/rooms/${encodeURIComponent(archive.id)}/messages`);
+          seedMessages = Array.isArray(payload.messages) ? payload.messages : [];
+        } catch { seedMessages = []; }
+      }
+      if (!seedMessages.length) {
+        seedMessages = [
+          { id: 'preview-1', senderName: '望', senderKind: 'ai', content: '开房后，这里会显示房间里的聊天记录。', mediaTimeMs: 0 },
+          { id: 'preview-2', senderName: viewerName, senderKind: 'user', content: '这是预览消息，不会写入影院记录。', mediaTimeMs: 12000 }
+        ];
+      }
+      activeRoom = {
+        ...(archive || {}),
+        id: archive?.id || 'preview-room-0000',
+        mediaId,
+        mediaTitle,
+        status: 'active',
+        lastPositionMs: Number(archive?.lastPositionMs) || 0,
+        playbackState: 'paused',
+        seekVersion: 0
+      };
+      solo = null;
+      messages = seedMessages;
+      await refreshActiveMedia();
+      renderMessages({ scroll: true });
+      renderControls();
+    } catch (error) {
+      setStatus('预览加载失败：' + (error?.message || String(error)), true);
+    }
   }
 
   async function pollMessages(room) {
@@ -590,6 +645,19 @@
 
   async function postPlayback(patch) {
     if (actionBusy || (!activeRoom && !solo)) return;
+    if (previewMode) {
+      activeRoom = {
+        ...activeRoom,
+        lastPositionMs: Math.max(0, Math.round(Number(patch.mediaTimeMs) || 0)),
+        playbackState: patch.playbackState === 'playing' ? 'playing'
+          : patch.playbackState === 'paused' ? 'paused' : activeRoom.playbackState
+      };
+      if (patch.seeked === true) activeRoom = { ...activeRoom, seekVersion: (activeRoom.seekVersion || 0) + 1 };
+      roomStateAt = Date.now();
+      setStatus('');
+      renderControls();
+      return;
+    }
     actionBusy = true;
     try {
       if (activeRoom) {
@@ -634,6 +702,19 @@
 
   async function sendMessage(content, interaction = null) {
     const cleanContent = String(content || '').trim();
+    if (previewMode) {
+      if (!cleanContent) return;
+      messages.push({
+        id: 'preview-' + Date.now(),
+        senderName: viewerName,
+        senderKind: 'user',
+        content: cleanContent,
+        ...(interaction ? { interaction } : {}),
+        mediaTimeMs: Math.round(estimatePosition())
+      });
+      renderMessages({ scroll: true });
+      return;
+    }
     if (!activeRoom || !cleanContent || actionBusy) return;
     if (interaction && !interactionsEnabled) return;
     actionBusy = true;
@@ -783,6 +864,11 @@
     void seekTo(Number(progressRange.value));
   });
   endRoomButton.addEventListener('click', async () => {
+    if (previewMode) {
+      previewMode = false;
+      location.href = location.pathname;
+      return;
+    }
     if (actionBusy || (!activeRoom && !solo)) return;
     const endingRoom = Boolean(activeRoom);
     const prompt = endingRoom ? '确定要结束当前房间吗？大屏会停止放映。' : '确定要结束配对放映吗？大屏会停止播放。';
@@ -1025,7 +1111,7 @@
     if (!activeRoom && !solo) return;
     renderControls();
   }, 250);
-  setInterval(() => { if (!pollBusy) void poll(); }, 800);
+  setInterval(() => { if (!pollBusy && !previewMode) void poll(); }, 800);
   setPlaybackIcon(playButton, 'play', '播放');
   setPlaybackIcon(backButton, 'back', '后退 5 秒');
   setPlaybackIcon(forwardButton, 'next', '前进 5 秒');
@@ -1033,5 +1119,6 @@
   void refreshInteractionSettings(true);
   renderMessages();
   renderControls();
-  void poll();
+  if (previewMode) void loadRoomPreview();
+  else void poll();
 })();

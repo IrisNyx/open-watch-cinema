@@ -1081,9 +1081,15 @@
           <h3 id="multiDeviceHeading">大屏放映端 / 手机遥控端</h3>
           <p>大屏放映端只负责播放、字幕、弹幕和互动；手机遥控端负责聊天、发弹幕、互动和控制播放进度。两边打开同一个房间即可配合使用。</p>
           <div class="settings-actions">
-            <a id="openScreenPage" class="room-button" href="/screen" target="_blank" rel="noopener">打开大屏放映端</a>
-            <a id="openRemotePage" class="room-button" href="/remote" target="_blank" rel="noopener">打开手机遥控端</a>
-            <a id="openCapturePage" class="room-button" href="/capture" target="_blank" rel="noopener">打开本机陪看采集页</a>
+            <form class="multi-link-form" method="get" action="/screen" target="_blank" rel="noopener">
+              <button type="submit" id="openScreenPage" class="room-button">打开大屏放映端</button>
+            </form>
+            <form class="multi-link-form" method="get" action="/remote" target="_blank" rel="noopener">
+              <button type="submit" id="openRemotePage" class="room-button">打开手机遥控端</button>
+            </form>
+            <form class="multi-link-form" method="get" action="/capture" target="_blank" rel="noopener">
+              <button type="submit" id="openCapturePage" class="room-button">打开本机陪看采集页</button>
+            </form>
           </div>
           <p class="settings-feedback">大屏地址：<code>/screen</code> · 手机地址：<code>/remote</code></p>
         </section>

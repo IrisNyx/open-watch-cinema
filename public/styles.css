@@ -270,6 +270,11 @@ a.room-button {
   text-decoration: none;
 }
 
+.multi-link-form {
+  display: contents;
+  margin: 0;
+}
+
 /* ==========================================================================
    2. Shared Controls, Pills & Buttons (High-Contrast Glint System)
    ========================================================================== */

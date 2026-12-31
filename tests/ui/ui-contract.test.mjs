@@ -524,9 +524,10 @@ test('multi-device links work from public pages, settings tabs scroll sideways, 
     read('public/screen.html'),
     read('public/screen.js')
   ]);
-  assert.match(html, /<a[^>]*id="openScreenPage"[^>]*href="\/screen"[^>]*target="_blank"[^>]*rel="noopener"/);
-  assert.match(html, /<a[^>]*id="openRemotePage"[^>]*href="\/remote"[^>]*target="_blank"[^>]*rel="noopener"/);
-  assert.match(html, /<a[^>]*id="openCapturePage"[^>]*href="\/capture"[^>]*target="_blank"[^>]*rel="noopener"/);
+  assert.match(html, /<form class="multi-link-form"[^>]*action="\/screen"[^>]*target="_blank"[^>]*rel="noopener">\s*<button type="submit" id="openScreenPage" class="room-button">打开大屏放映端<\/button>/);
+  assert.match(html, /<form class="multi-link-form"[^>]*action="\/remote"[^>]*target="_blank"[^>]*rel="noopener">\s*<button type="submit" id="openRemotePage" class="room-button">打开手机遥控端<\/button>/);
+  assert.match(html, /<form class="multi-link-form"[^>]*action="\/capture"[^>]*target="_blank"[^>]*rel="noopener">\s*<button type="submit" id="openCapturePage" class="room-button">打开本机陪看采集页<\/button>/);
+  assert.match(css, /\.multi-link-form\s*\{[\s\S]*?display:\s*contents;/);
   assert.doesNotMatch(app, /window\.open\('\/remote'|window\.open\('\/screen'|window\.open\('\/capture'/);
   assert.match(app, /cinemaServiceCard\.hidden = !isLocalCinemaHost/);
   assert.match(css, /\.cinema-settings-nav\s*\{[\s\S]*?overflow-x:\s*auto;[\s\S]*?-webkit-overflow-scrolling:\s*touch;[\s\S]*?scrollbar-width:\s*none;/);
@@ -621,4 +622,8 @@ test('paired solo playback has its own shareable state, while opening a room cle
   assert.match(remoteJs, /setPlaybackIcon/);
   assert.match(remoteJs, /media-card/);
   assert.match(remoteJs, /message-item sender-/);
+  assert.match(remoteHtml, /id="previewBanner"/);
+  assert.match(remoteJs, /get\('preview'\) === 'room'/);
+  assert.match(remoteJs, /async function loadRoomPreview/);
+  assert.match(remoteJs, /预览测试消息|不会写入影院记录/);
 });
