@@ -239,6 +239,8 @@ const currentAiBufferDetail = document.querySelector('#currentAiBufferDetail');
 const danmakuLayer = document.querySelector('#danmakuLayer');
 const danmakuToggle = document.querySelector('#danmakuToggle');
 const subtitleSelect = document.querySelector('#subtitleSelect');
+const audioPicker = document.querySelector('#audioPicker');
+const audioTrackSelect = document.querySelector('#audioTrackSelect');
 const addSubtitleButton = document.querySelector('#addSubtitleButton');
 const subtitleFileInput = document.querySelector('#subtitleFileInput');
 const playbackRepairDialog = document.querySelector('#playbackRepairDialog');
@@ -1202,6 +1204,103 @@ async function addLocalSubtitle(file) {
 
 function roomIsWritable() {
   return Boolean(selectedRoom && activeRoom && selectedRoom.id === activeRoom.id && selectedRoom.status === 'active');
+}
+
+// 多音轨影片在 Safari / iPad 上会把所有 default 音轨一起播放；只保留选中的一条。
+const AUDIO_LANGUAGE_NAMES = {
+  eng: '英语', chi: '中文', zho: '中文', zh: '中文', cmn: '国语', yue: '粤语',
+  jpn: '日语', kor: '韩语', fra: '法语', fre: '法语', spa: '西班牙语', deu: '德语',
+  ger: '德语', ita: '意大利语', rus: '俄语', por: '葡萄牙语', tha: '泰语'
+};
+let audioTrackSignature = '';
+
+function availableAudioTracks() {
+  const list = videoPlayer.audioTracks;
+  if (!list) return [];
+  const tracks = [];
+  for (let index = 0; index < list.length; index += 1) {
+    if (list[index]) tracks.push(list[index]);
+  }
+  return tracks;
+}
+
+function audioTrackOptionLabel(track, index, duplicates) {
+  const rawLanguage = String(track.language || '').trim().toLowerCase();
+  const language = AUDIO_LANGUAGE_NAMES[rawLanguage]
+    || (rawLanguage && rawLanguage !== 'und' ? rawLanguage.toUpperCase() : '');
+  const label = String(track.label || '').trim();
+  let text;
+  if (label && language) text = label.includes(language) ? label : `${label} · ${language}`;
+  else if (label) text = label;
+  else if (language) text = language;
+  else if (track.kind) text = track.kind;
+  else text = `音轨 ${index + 1}`;
+  if (duplicates > 1) text += ` · #${index + 1}`;
+  return text;
+}
+
+function resetAudioTrackState() {
+  audioTrackSignature = '';
+  audioTrackSelect?.replaceChildren();
+  if (audioPicker) audioPicker.hidden = true;
+}
+
+function applyAudioTrackChoice(index, { persist = true } = {}) {
+  const tracks = availableAudioTracks();
+  if (!tracks.length) return;
+  const selected = Math.min(Math.max(0, Number(index) || 0), tracks.length - 1);
+  tracks.forEach((track, trackIndex) => {
+    const enabled = trackIndex === selected;
+    if (track.enabled === enabled) return;
+    try { track.enabled = enabled; } catch { /* Browser may reject track toggling; keep UI choice. */ }
+  });
+  if (audioTrackSelect) audioTrackSelect.value = String(selected);
+  if (persist && activeMediaId) {
+    try { localStorage.setItem('owc-audio-track:' + activeMediaId, String(selected)); } catch { /* ignore */ }
+  }
+}
+
+function syncAudioTracks() {
+  if (!audioPicker || !audioTrackSelect) return;
+  const tracks = availableAudioTracks();
+  if (tracks.length <= 1) {
+    audioPicker.hidden = true;
+    return;
+  }
+  const signature = tracks.map((track) => [track.language || '', track.label || '', track.kind || ''].join(':')).join('|');
+  if (signature !== audioTrackSignature) {
+    audioTrackSignature = signature;
+    const labels = tracks.map((track, index) => {
+      const rawLanguage = String(track.language || '').trim().toLowerCase();
+      const language = AUDIO_LANGUAGE_NAMES[rawLanguage]
+        || (rawLanguage && rawLanguage !== 'und' ? rawLanguage.toUpperCase() : '');
+      const base = String(track.label || '').trim() || language || track.kind || `音轨 ${index + 1}`;
+      return base;
+    });
+    const counts = new Map();
+    for (const label of labels) counts.set(label, (counts.get(label) || 0) + 1);
+    audioTrackSelect.replaceChildren();
+    tracks.forEach((track, index) => {
+      const option = document.createElement('option');
+      option.value = String(index);
+      option.textContent = audioTrackOptionLabel(track, index, counts.get(labels[index]) || 1);
+      audioTrackSelect.append(option);
+    });
+    audioPicker.hidden = false;
+    let selected = 0;
+    try {
+      const stored = activeMediaId ? Number(localStorage.getItem('owc-audio-track:' + activeMediaId)) : NaN;
+      if (Number.isInteger(stored) && stored >= 0 && stored < tracks.length) selected = stored;
+    } catch { /* ignore */ }
+    applyAudioTrackChoice(selected, { persist: false });
+    return;
+  }
+  const selected = Math.min(Math.max(0, Number(audioTrackSelect.value) || 0), tracks.length - 1);
+  tracks.forEach((track, index) => {
+    const enabled = index === selected;
+    if (track.enabled === enabled) return;
+    try { track.enabled = enabled; } catch { /* ignore */ }
+  });
 }
 
 function setPlayerNotice(text, isError = false) {
@@ -2327,10 +2426,12 @@ function chooseMedia(item, { force = false, seekMs = null, preserveRoom = false 
   pendingSeekMs = Number.isFinite(seekMs) ? seekMs : storedSeekMs;
   localStorage.setItem(STORAGE.lastMedia, item.id);
 
+  resetAudioTrackState();
   videoPlayer.pause();
   videoPlayer.src = item.streamUrl;
   setupSubtitles(item);
   videoPlayer.load();
+  setTimeout(() => { if (activeMediaId === item.id) syncAudioTracks(); }, 300);
   playerShell.classList.add('has-media');
   setNowPlayingTitle(item);
   setPlayerNotice('');
@@ -3980,6 +4081,16 @@ videoPlayer.addEventListener('error', () => {
     true
   );
 });
+
+for (const audioEventName of ['loadedmetadata', 'loadeddata', 'canplay', 'playing']) {
+  videoPlayer.addEventListener(audioEventName, () => syncAudioTracks());
+}
+try {
+  videoPlayer.audioTracks?.addEventListener?.('addtrack', () => syncAudioTracks());
+  videoPlayer.audioTracks?.addEventListener?.('removetrack', () => syncAudioTracks());
+  videoPlayer.audioTracks?.addEventListener?.('change', () => syncAudioTracks());
+} catch { /* audioTracks may be unavailable in some browsers */ }
+audioTrackSelect?.addEventListener('change', () => applyAudioTrackChoice(audioTrackSelect.value));
 
 videoPlayer.addEventListener('loadedmetadata', () => {
   if (!activeMediaId) return;

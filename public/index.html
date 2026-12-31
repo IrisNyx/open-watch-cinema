@@ -125,6 +125,15 @@
               </button>
               <input id="subtitleFileInput" type="file" accept=".srt,.vtt,text/vtt,application/x-subrip" hidden>
             </div>
+            <div class="dock-group subtitle-picker audio-picker" id="audioPicker" hidden>
+              <label class="cc-icon-label" for="audioTrackSelect" aria-label="音轨" data-tip="音轨">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 9.5v5h3.2L12 18.5v-13L7.2 9.5H4Z"/>
+                  <path d="M15.2 9.2a4 4 0 0 1 0 5.6M17.7 6.8a7.3 7.3 0 0 1 0 10.4"/>
+                </svg>
+              </label>
+              <select id="audioTrackSelect" aria-label="音轨"></select>
+            </div>
             <form class="quick-composer" id="quickComposer" hidden>
               <div class="quick-message-field">
                 <div class="quick-input-shell">

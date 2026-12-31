@@ -5722,3 +5722,12 @@ footer::before {
     padding-bottom: max(56px, env(safe-area-inset-bottom));
   }
 }
+
+/* Audio track selector (shown only when the browser exposes multiple audio tracks) */
+.audio-picker[hidden] {
+  display: none;
+}
+.audio-picker select {
+  min-width: 92px;
+  max-width: 190px;
+}
