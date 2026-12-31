@@ -23,6 +23,22 @@
   const composer = document.getElementById('composer');
   const messageInput = document.getElementById('messageInput');
   const sendButton = document.getElementById('sendButton');
+  const libraryButton = document.getElementById('libraryButton');
+  const settingsButton = document.getElementById('settingsButton');
+  const libraryDialog = document.getElementById('libraryDialog');
+  const libraryNotice = document.getElementById('libraryNotice');
+  const libraryList = document.getElementById('libraryList');
+  const librarySelected = document.getElementById('librarySelected');
+  const libraryPairButton = document.getElementById('libraryPairButton');
+  const libraryRoomButton = document.getElementById('libraryRoomButton');
+  const settingsDialog = document.getElementById('settingsDialog');
+  const settingsViewerName = document.getElementById('settingsViewerName');
+  const saveViewerName = document.getElementById('saveViewerName');
+  const viewerNameStatus = document.getElementById('viewerNameStatus');
+  const settingsInteractions = document.getElementById('settingsInteractions');
+  const interactionStatus = document.getElementById('interactionStatus');
+  const settingsThemeSelect = document.getElementById('settingsThemeSelect');
+  const themeStatus = document.getElementById('themeStatus');
   const INTERACTIONS = {
     popcorn: { icon: '🍿', label: '递来一桶爆米花' },
     cola: { icon: '🥤', label: '递来一杯冰可乐' },
@@ -274,11 +290,77 @@
     }
   }
 
-  async function loadFilms() {
+  function renderLibrarySheet() {
+    const selectedId = filmSelect.value;
+    const activeMediaId = activeRoom?.mediaId || solo?.mediaId || null;
+    libraryList.replaceChildren();
+    if (!films.length) {
+      const empty = document.createElement('p');
+      empty.className = 'sheet-hint';
+      empty.textContent = '片库暂无可用影片。';
+      libraryList.append(empty);
+    }
+    for (const item of films) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'film-item' + (item.id === selectedId ? ' selected' : '') + (item.id === activeMediaId ? ' playing' : '');
+      row.setAttribute('role', 'listitem');
+      const title = document.createElement('strong');
+      title.textContent = item.title || item.id;
+      if (item.id === activeMediaId) {
+        const tag = document.createElement('span');
+        tag.className = 'film-tag';
+        tag.textContent = activeRoom ? '当前房间' : '配对放映中';
+        title.append(tag);
+      } else if (item.id === selectedId) {
+        const tag = document.createElement('span');
+        tag.className = 'film-tag';
+        tag.textContent = '已选';
+        title.append(tag);
+      }
+      const meta = document.createElement('small');
+      const parts = [];
+      if (Number(item.durationMs) > 0) parts.push(formatTime(item.durationMs));
+      parts.push(item.remote ? '在线片源' : (String(item.extension || '').replace('.', '').toUpperCase() || '本地片源'));
+      if (Number(item.size) > 0) parts.push(`${(Number(item.size) / 1073741824).toFixed(1)} GB`);
+      meta.textContent = parts.join(' · ');
+      row.append(title, meta);
+      row.addEventListener('click', () => {
+        if (activeRoom) {
+          libraryNotice.textContent = '请先结束当前房间，再切换影片。';
+          return;
+        }
+        filmSelect.value = item.id;
+        updateStartButtons();
+        renderLibrarySheet();
+      });
+      libraryList.append(row);
+    }
+    const selected = films.find((item) => item.id === filmSelect.value);
+    librarySelected.textContent = selected ? `已选：${selected.title || selected.id}` : '请选择一部影片';
+    const disabled = !selected || Boolean(activeRoom) || actionBusy;
+    libraryPairButton.disabled = disabled;
+    libraryRoomButton.disabled = disabled;
+    if (activeRoom) libraryNotice.textContent = '请先结束当前房间，再切换影片。';
+    else if (solo) libraryNotice.textContent = '正在配对放映；选另一部影片后点「配对放映」即可切换。';
+    else libraryNotice.textContent = '';
+  }
+
+  async function openLibrarySheet() {
+    if (!libraryDialog.open) libraryDialog.showModal();
+    libraryNotice.textContent = '正在读取片库…';
+    renderLibrarySheet();
+    await loadFilms(true);
+    if (libraryDialog.open) renderLibrarySheet();
+  }
+
+  async function loadFilms(force = false) {
+    if (!force && filmsLoaded) return;
     try {
       const payload = await fetchJson('/api/media');
       films = (payload.items || []).filter((item) => item.compatibilityStatus === 'ready' || item.remote);
       for (const item of payload.items || []) mediaCache.set(item.id, item);
+      filmsLoaded = true;
       const previous = filmSelect.value;
       filmSelect.replaceChildren();
       if (!films.length) {
@@ -288,6 +370,7 @@
         filmSelect.append(option);
         films = [];
         updateStartButtons();
+        if (libraryDialog.open) renderLibrarySheet();
         return;
       }
       for (const item of films) {
@@ -298,8 +381,11 @@
       }
       if (films.some((item) => item.id === previous)) filmSelect.value = previous;
       updateStartButtons();
+      if (libraryDialog.open) renderLibrarySheet();
     } catch (error) {
+      filmsLoaded = false;
       setStatus('读取片库失败：' + (error?.message || String(error)), true);
+      if (libraryDialog.open) libraryNotice.textContent = '读取片库失败：' + (error?.message || String(error));
       updateStartButtons();
     }
   }
@@ -366,12 +452,8 @@
         if (historyRoomId && historyLoadedRoomId !== historyRoomId) await loadHistoryMessages(historyRoomId);
         else renderMessages();
         renderControls();
-        if (!filmsLoaded) {
-          filmsLoaded = true;
-          await loadFilms();
-        } else {
-          updateStartButtons();
-        }
+        if (!filmsLoaded) await loadFilms();
+        else updateStartButtons();
         return;
       }
       solo = null;
@@ -658,6 +740,140 @@
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
       composer.requestSubmit();
+    }
+  });
+
+  async function loadViewerNameSetting() {
+    try {
+      const profile = await fetchJson('/api/participants/viewer');
+      settingsViewerName.value = profile?.name || profile?.displayName || '';
+      viewerNameStatus.textContent = `当前名字：${profile?.displayName || 'user'}`;
+      viewerNameStatus.classList.remove('error');
+    } catch (error) {
+      viewerNameStatus.textContent = '读取失败：' + (error?.message || String(error));
+      viewerNameStatus.classList.add('error');
+    }
+  }
+
+  async function loadInteractionSetting() {
+    try {
+      const setting = await fetchJson('/api/interaction-settings');
+      interactionsEnabled = Boolean(setting?.enabled);
+      settingsInteractions.checked = interactionsEnabled;
+      interactionStatus.textContent = interactionsEnabled ? '互动已开启。' : '互动已关闭。';
+      interactionStatus.classList.remove('error');
+      renderControls();
+    } catch (error) {
+      interactionStatus.textContent = '读取失败：' + (error?.message || String(error));
+      interactionStatus.classList.add('error');
+    }
+  }
+
+  async function loadThemeSetting() {
+    try {
+      const payload = await fetchJson('/api/themes');
+      const themes = Array.isArray(payload?.themes) ? payload.themes : [];
+      settingsThemeSelect.replaceChildren();
+      for (const theme of themes) {
+        const option = document.createElement('option');
+        option.value = theme.id;
+        option.textContent = theme.id === 'default' ? '基础外观' : theme.name;
+        settingsThemeSelect.append(option);
+      }
+      const active = themes.some((theme) => theme.id === payload?.activeThemeId) ? payload.activeThemeId : 'default';
+      settingsThemeSelect.value = active;
+      const current = themes.find((theme) => theme.id === active);
+      themeStatus.textContent = `当前：${current?.name || '基础外观'}`;
+      themeStatus.classList.remove('error');
+    } catch (error) {
+      themeStatus.textContent = '读取失败：' + (error?.message || String(error));
+      themeStatus.classList.add('error');
+    }
+  }
+
+  async function openSettingsSheet() {
+    if (!settingsDialog.open) settingsDialog.showModal();
+    viewerNameStatus.textContent = '正在读取…'; viewerNameStatus.classList.remove('error');
+    interactionStatus.textContent = '正在读取…'; interactionStatus.classList.remove('error');
+    themeStatus.textContent = '正在读取…'; themeStatus.classList.remove('error');
+    await Promise.all([loadViewerNameSetting(), loadInteractionSetting(), loadThemeSetting()]);
+  }
+
+  libraryButton.addEventListener('click', () => { void openLibrarySheet(); });
+  settingsButton.addEventListener('click', () => { void openSettingsSheet(); });
+  for (const button of document.querySelectorAll('[data-close-sheet]')) {
+    button.addEventListener('click', () => button.closest('dialog')?.close());
+  }
+  libraryPairButton.addEventListener('click', () => {
+    if (activeRoom || actionBusy) return;
+    libraryDialog.close();
+    pairButton.click();
+  });
+  libraryRoomButton.addEventListener('click', () => {
+    if (activeRoom || actionBusy) return;
+    libraryDialog.close();
+    openRoomButton.click();
+  });
+  saveViewerName.addEventListener('click', async () => {
+    saveViewerName.disabled = true;
+    viewerNameStatus.textContent = '正在保存…';
+    viewerNameStatus.classList.remove('error');
+    try {
+      const profile = await fetchJson('/api/participants/viewer', {
+        method: 'POST',
+        body: JSON.stringify({ name: settingsViewerName.value.trim() })
+      });
+      viewerName = profile?.name || profile?.displayName || 'user';
+      viewerNameStatus.textContent = `已保存：${profile?.displayName || viewerName}`;
+    } catch (error) {
+      viewerNameStatus.textContent = '保存失败：' + (error?.message || String(error));
+      viewerNameStatus.classList.add('error');
+    } finally {
+      saveViewerName.disabled = false;
+    }
+  });
+  settingsInteractions.addEventListener('change', async () => {
+    const enabled = settingsInteractions.checked;
+    settingsInteractions.disabled = true;
+    interactionStatus.textContent = '正在保存…';
+    interactionStatus.classList.remove('error');
+    try {
+      const setting = await fetchJson('/api/interaction-settings', {
+        method: 'POST',
+        body: JSON.stringify({ enabled })
+      });
+      interactionsEnabled = Boolean(setting?.enabled);
+      settingsInteractions.checked = interactionsEnabled;
+      interactionStatus.textContent = interactionsEnabled ? '互动已开启。' : '互动已关闭。';
+      renderControls();
+    } catch (error) {
+      settingsInteractions.checked = !enabled;
+      interactionStatus.textContent = '保存失败：' + (error?.message || String(error));
+      interactionStatus.classList.add('error');
+    } finally {
+      settingsInteractions.disabled = false;
+    }
+  });
+  settingsThemeSelect.addEventListener('change', async () => {
+    const id = settingsThemeSelect.value;
+    if (!id) return;
+    settingsThemeSelect.disabled = true;
+    themeStatus.textContent = '正在切换…';
+    themeStatus.classList.remove('error');
+    try {
+      const payload = await fetchJson('/api/themes/select', {
+        method: 'POST',
+        body: JSON.stringify({ id })
+      });
+      const themes = Array.isArray(payload?.themes) ? payload.themes : [];
+      const active = themes.find((theme) => theme.id === payload?.activeThemeId);
+      themeStatus.textContent = `已切换到：${active?.name || (payload?.activeThemeId === 'default' ? '基础外观' : payload?.activeThemeId)}`;
+    } catch (error) {
+      themeStatus.textContent = '切换失败：' + (error?.message || String(error));
+      themeStatus.classList.add('error');
+      void loadThemeSetting();
+    } finally {
+      settingsThemeSelect.disabled = false;
     }
   });
 
