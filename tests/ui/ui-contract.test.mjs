@@ -325,7 +325,10 @@ test('first-time AI preparation asks which discovered dialogue track to use', as
 
   assert.match(html, /id="aiSubtitleDialog"/);
   assert.match(html, /id="aiSubtitleOptions"/);
-  assert.match(css, /\.ai-subtitle-dialog\s*\{[\s\S]*?max-height:\s*calc\(100dvh - 28px\);[\s\S]*?overflow:\s*hidden;/);
+  assert.match(css, /\.ai-subtitle-dialog\s*\{[\s\S]*?max-height:\s*calc\(100svh - 28px\);[\s\S]*?overflow:\s*hidden;/);
+  assert.match(css, /--cinema-max-width:\s*max\(320px, calc\(177\.78svh - 348px\)\)/);
+  assert.match(html, /id="audioTrackSelect"/);
+  assert.match(app, /function syncAudioTracks\(\)/);
   assert.match(css, /\.ai-subtitle-form\s*\{[\s\S]*?grid-template-rows:\s*auto auto auto minmax\(0, 1fr\) auto;[\s\S]*?overflow:\s*hidden;/);
   assert.match(css, /\.ai-subtitle-options\s*\{[\s\S]*?min-height:\s*0;[\s\S]*?overflow-y:\s*auto;/);
   assert.match(css, /\.ai-subtitle-actions\s*\{[\s\S]*?flex:\s*0 0 auto;/);

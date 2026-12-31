@@ -1213,6 +1213,18 @@ const AUDIO_LANGUAGE_NAMES = {
   ger: '德语', ita: '意大利语', rus: '俄语', por: '葡萄牙语', tha: '泰语'
 };
 let audioTrackSignature = '';
+let boundAudioTrackList = null;
+
+function bindAudioTrackList() {
+  const list = videoPlayer.audioTracks;
+  if (!list || list === boundAudioTrackList) return;
+  boundAudioTrackList = list;
+  try {
+    list.addEventListener?.('addtrack', syncAudioTracks);
+    list.addEventListener?.('removetrack', syncAudioTracks);
+    list.addEventListener?.('change', syncAudioTracks);
+  } catch { /* ignore */ }
+}
 
 function availableAudioTracks() {
   const list = videoPlayer.audioTracks;
@@ -1262,6 +1274,7 @@ function applyAudioTrackChoice(index, { persist = true } = {}) {
 
 function syncAudioTracks() {
   if (!audioPicker || !audioTrackSelect) return;
+  bindAudioTrackList();
   const tracks = availableAudioTracks();
   if (tracks.length <= 1) {
     audioPicker.hidden = true;
@@ -2431,7 +2444,9 @@ function chooseMedia(item, { force = false, seekMs = null, preserveRoom = false 
   videoPlayer.src = item.streamUrl;
   setupSubtitles(item);
   videoPlayer.load();
-  setTimeout(() => { if (activeMediaId === item.id) syncAudioTracks(); }, 300);
+  for (const delay of [0, 200, 800, 2000]) {
+    setTimeout(() => { if (activeMediaId === item.id) syncAudioTracks(); }, delay);
+  }
   playerShell.classList.add('has-media');
   setNowPlayingTitle(item);
   setPlayerNotice('');
@@ -4082,14 +4097,12 @@ videoPlayer.addEventListener('error', () => {
   );
 });
 
-for (const audioEventName of ['loadedmetadata', 'loadeddata', 'canplay', 'playing']) {
+for (const audioEventName of ['loadedmetadata', 'loadeddata', 'canplay', 'playing', 'play', 'progress', 'suspend', 'durationchange']) {
   videoPlayer.addEventListener(audioEventName, () => syncAudioTracks());
 }
-try {
-  videoPlayer.audioTracks?.addEventListener?.('addtrack', () => syncAudioTracks());
-  videoPlayer.audioTracks?.addEventListener?.('removetrack', () => syncAudioTracks());
-  videoPlayer.audioTracks?.addEventListener?.('change', () => syncAudioTracks());
-} catch { /* audioTracks may be unavailable in some browsers */ }
+setInterval(() => {
+  if (activeMediaId && videoPlayer.readyState >= 1) syncAudioTracks();
+}, 1500);
 audioTrackSelect?.addEventListener('change', () => applyAudioTrackChoice(audioTrackSelect.value));
 
 videoPlayer.addEventListener('loadedmetadata', () => {
