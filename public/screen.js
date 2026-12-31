@@ -12,6 +12,9 @@
   const topBar = document.getElementById('topBar');
   const audioSelect = document.getElementById('screenAudioSelect');
   const fullscreenButton = document.getElementById('screenFullscreenButton');
+  const soloExitButton = document.getElementById('soloExitButton');
+  const soloFilmSelect = document.getElementById('soloFilmSelect');
+  const soloPlayButton = document.getElementById('soloPlayButton');
   const isLocalHost = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(location.hostname);
   const INTERACTIONS = {
     popcorn: { icon: '🍿', verb: '递来一桶爆米花' },
@@ -43,6 +46,11 @@
   let captureBusy = false;
   let laneIndex = 0;
   let controlsHideTimer = null;
+  let soloMode = false;
+  let soloFilms = [];
+  let soloFilmsLoaded = false;
+  let soloFilmsLoading = false;
+  let soloFilmsRetryAt = 0;
   const captureCanvas = document.createElement('canvas');
 
   function setStatus(text, error = false) {
@@ -83,7 +91,7 @@
   function showControlsBriefly() {
     topBar.classList.remove('auto-hidden');
     if (controlsHideTimer) clearTimeout(controlsHideTimer);
-    if (activeRoom?.playbackState === 'playing' && video.paused === false) {
+    if (!video.paused) {
       controlsHideTimer = setTimeout(() => {
         if (startOverlay.hidden && idleOverlay.hidden) topBar.classList.add('auto-hidden');
       }, 4500);
@@ -268,15 +276,117 @@
     selectedAudio = selected;
     try { localStorage.setItem('owc-audio-track:' + media.id, String(selected)); } catch { /* ignore */ }
     const resumeMs = Math.round((Number(video.currentTime) || 0) * 1000);
+    const resumeSoloPlayback = soloMode && !video.paused;
     applyingSeek = true;
     pendingSeekMs = resumeMs;
     appliedSeekVersion = activeRoom?.seekVersion ?? appliedSeekVersion;
     video.src = streamUrlWithAudio(media.streamUrl, selected);
     video.load();
     audioSelect.value = String(selected);
+    if (resumeSoloPlayback) video.play().catch(() => { startOverlay.hidden = false; });
   }
 
   audioSelect.addEventListener('change', () => changeAudioTrack(audioSelect.value));
+
+  // ---- solo playback (no room) ----
+  function resetOverlayLayers() {
+    subtitleTrackToken += 1;
+    subtitleCues = [];
+    lastSubtitleText = '';
+    subtitleLayer.replaceChildren();
+    danmakuLayer.replaceChildren();
+    interactionLayer.replaceChildren();
+    messageBaselineReady = false;
+    lastMessageId = 0;
+  }
+
+  async function ensureSoloFilms() {
+    if (soloFilmsLoaded || soloFilmsLoading) return;
+    if (Date.now() < soloFilmsRetryAt) return;
+    soloFilmsLoading = true;
+    try {
+      const payload = await fetchJson('/api/media');
+      soloFilms = (payload.items || []).filter((item) => item.compatibilityStatus === 'ready' || item.remote);
+      soloFilmSelect.replaceChildren();
+      if (!soloFilms.length) {
+        const option = document.createElement('option');
+        option.value = '';
+        option.textContent = '片库暂无可用影片';
+        soloFilmSelect.append(option);
+        soloPlayButton.disabled = true;
+      } else {
+        for (const item of soloFilms) {
+          const option = document.createElement('option');
+          option.value = item.id;
+          option.textContent = item.title || item.id;
+          soloFilmSelect.append(option);
+        }
+        soloPlayButton.disabled = false;
+      }
+      soloFilmsLoaded = true;
+    } catch {
+      soloFilmsRetryAt = Date.now() + 5000;
+    } finally {
+      soloFilmsLoading = false;
+    }
+  }
+
+  function startSolo(item) {
+    if (!item) return;
+    soloMode = true;
+    activeRoom = null;
+    loadedRoomId = null;
+    media = item;
+    appliedSeekVersion = null;
+    pendingSeekMs = null;
+    applyingSeek = false;
+    resetOverlayLayers();
+    titleEl.textContent = item.title || item.id || '';
+    idleOverlay.hidden = true;
+    startOverlay.hidden = true;
+    soloExitButton.hidden = false;
+    video.controls = true;
+    let stored = 0;
+    try {
+      const raw = Number(localStorage.getItem('owc-audio-track:' + item.id));
+      if (Number.isInteger(raw) && raw >= 0) stored = raw;
+    } catch { /* ignore */ }
+    selectedAudio = stored;
+    audioTracks = [];
+    audioSelect.hidden = true;
+    audioSelect.replaceChildren();
+    void setupSubtitles(item);
+    void loadAudioTracks(item);
+    video.pause();
+    video.src = streamUrlWithAudio(item.streamUrl, selectedAudio);
+    video.load();
+    setStatus('单人放映 · 未连接房间（不上报进度，不触发陪看）');
+    video.play().then(() => { startOverlay.hidden = true; showControlsBriefly(); })
+      .catch(() => { startOverlay.hidden = false; });
+  }
+
+  function stopSolo({ showIdle = true } = {}) {
+    soloMode = false;
+    activeRoom = null;
+    loadedRoomId = null;
+    media = null;
+    resetOverlayLayers();
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+    video.controls = false;
+    audioTracks = [];
+    audioSelect.replaceChildren();
+    audioSelect.hidden = true;
+    soloExitButton.hidden = true;
+    titleEl.textContent = '等待房间…';
+    setStatus('');
+    if (showIdle) {
+      startOverlay.hidden = true;
+      idleOverlay.hidden = false;
+      void ensureSoloFilms();
+    }
+  }
 
   // ---- room/media sync ----
   async function loadMediaForRoom(room) {
@@ -288,6 +398,9 @@
       return;
     }
     media = item;
+    soloMode = false;
+    soloExitButton.hidden = true;
+    video.controls = false;
     titleEl.textContent = item.title || room.mediaTitle || '';
     idleOverlay.hidden = true;
     startOverlay.hidden = true;
@@ -411,28 +524,29 @@
       const payload = await fetchJson('/api/rooms');
       const room = payload.activeRoom || (payload.rooms || []).find((entry) => entry.status === 'active') || null;
       if (!room) {
+        if (soloMode) return;
         if (activeRoom || media) {
           activeRoom = null;
           loadedRoomId = null;
           media = null;
-          messageBaselineReady = false;
-          lastMessageId = 0;
-          subtitleTrackToken += 1;
-          subtitleCues = [];
-          subtitleLayer.replaceChildren();
-          danmakuLayer.replaceChildren();
-          interactionLayer.replaceChildren();
+          resetOverlayLayers();
           video.pause();
           video.removeAttribute('src');
           video.load();
+          video.controls = false;
+          audioTracks = [];
+          audioSelect.replaceChildren();
+          soloExitButton.hidden = true;
           titleEl.textContent = '等待房间…';
           idleOverlay.hidden = false;
           startOverlay.hidden = true;
           audioSelect.hidden = true;
           setStatus('');
         }
+        void ensureSoloFilms();
         return;
       }
+      if (soloMode) stopSolo({ showIdle: false });
       const previousMediaId = media?.id || null;
       const roomChanged = room.id !== loadedRoomId || room.mediaId !== previousMediaId;
       activeRoom = room;
@@ -483,6 +597,13 @@
     startOverlay.hidden = true;
     video.play().catch(() => { startOverlay.hidden = false; });
   });
+  video.addEventListener('play', () => showControlsBriefly());
+  soloPlayButton.addEventListener('click', () => {
+    const item = soloFilms.find((entry) => entry.id === soloFilmSelect.value);
+    if (!item) return;
+    startSolo(item);
+  });
+  soloExitButton.addEventListener('click', () => stopSolo({ showIdle: true }));
   fullscreenButton.addEventListener('click', async () => {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();

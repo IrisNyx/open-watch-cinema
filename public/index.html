@@ -1081,9 +1081,9 @@
           <h3 id="multiDeviceHeading">大屏放映端 / 手机遥控端</h3>
           <p>大屏放映端只负责播放、字幕、弹幕和互动；手机遥控端负责聊天、发弹幕、互动和控制播放进度。两边打开同一个房间即可配合使用。</p>
           <div class="settings-actions">
-            <button type="button" id="openScreenPage" class="room-button">打开大屏放映端</button>
-            <button type="button" id="openRemotePage" class="room-button">打开手机遥控端</button>
-            <button type="button" id="openCapturePage" class="room-button">打开本机陪看采集页</button>
+            <a id="openScreenPage" class="room-button" href="/screen" target="_blank" rel="noopener">打开大屏放映端</a>
+            <a id="openRemotePage" class="room-button" href="/remote" target="_blank" rel="noopener">打开手机遥控端</a>
+            <a id="openCapturePage" class="room-button" href="/capture" target="_blank" rel="noopener">打开本机陪看采集页</a>
           </div>
           <p class="settings-feedback">大屏地址：<code>/screen</code> · 手机地址：<code>/remote</code></p>
         </section>
@@ -1094,7 +1094,7 @@
           <p>远程看片时本机保持影院服务运行即可；如果大屏放映端不在本机，本机请打开陪看采集页并保持标签页开启。</p>
           <p id="remoteAccessStatus" class="settings-feedback" role="status"></p>
         </section>
-        <section class="settings-section settings-card" aria-labelledby="cinemaServiceHeading">
+        <section id="cinemaServiceCard" class="settings-section settings-card" aria-labelledby="cinemaServiceHeading">
           <h3 id="cinemaServiceHeading">影院服务</h3>
           <p>关闭后网页会断开，需要重新启动影院才能继续观看。已保存的片库、房间和小本本不会丢失。</p>
           <div class="settings-actions">

@@ -514,3 +514,30 @@ test('room interaction actions tuck into composer gift triggers with a shared po
   assert.match(app, /interactionPopover\.append\(bar\)/);
   assert.match(app, /closeInteractionPopover\(\)/);
 });
+
+
+test('multi-device links work from public pages, settings tabs scroll sideways, and big screen plays solo without a room', async () => {
+  const [html, css, app, screenHtml, screenJs] = await Promise.all([
+    read('public/index.html'),
+    read('public/styles.css'),
+    read('public/app.js'),
+    read('public/screen.html'),
+    read('public/screen.js')
+  ]);
+  assert.match(html, /<a[^>]*id="openScreenPage"[^>]*href="\/screen"[^>]*target="_blank"[^>]*rel="noopener"/);
+  assert.match(html, /<a[^>]*id="openRemotePage"[^>]*href="\/remote"[^>]*target="_blank"[^>]*rel="noopener"/);
+  assert.match(html, /<a[^>]*id="openCapturePage"[^>]*href="\/capture"[^>]*target="_blank"[^>]*rel="noopener"/);
+  assert.doesNotMatch(app, /window\.open\('\/remote'|window\.open\('\/screen'|window\.open\('\/capture'/);
+  assert.match(app, /cinemaServiceCard\.hidden = !isLocalCinemaHost/);
+  assert.match(css, /\.cinema-settings-nav\s*\{[\s\S]*?overflow-x:\s*auto;[\s\S]*?-webkit-overflow-scrolling:\s*touch;[\s\S]*?scrollbar-width:\s*none;/);
+  assert.match(css, /\.cinema-settings-nav button\s*\{[\s\S]*?flex:\s*0 0 auto;/);
+  assert.match(app, /settingsNav\.addEventListener\('wheel'/);
+  assert.match(app, /revealSettingsTab/);
+  assert.match(screenHtml, /id="soloFilmSelect"/);
+  assert.match(screenHtml, /id="soloPlayButton"/);
+  assert.match(screenHtml, /id="soloExitButton"/);
+  assert.match(screenJs, /function startSolo\(item\)/);
+  assert.match(screenJs, /if \(soloMode\) return;/);
+  assert.match(screenJs, /if \(soloMode\) stopSolo\(\{ showIdle: false \}\);/);
+  assert.match(screenJs, /soloExitButton\.addEventListener\('click'/);
+});

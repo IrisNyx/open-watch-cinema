@@ -163,6 +163,7 @@ const dockToggleButton = document.querySelector('#dockToggleButton');
 const dockCollapseButton = document.querySelector('#dockCollapseButton');
 const viewingSettingsButton = document.querySelector('#viewingSettingsButton');
 const viewingSettingsDialog = document.querySelector('#viewingSettingsDialog');
+const settingsNav = viewingSettingsDialog.querySelector('.cinema-settings-nav');
 const viewingSettingsForm = document.querySelector('#viewingSettingsForm');
 const viewingIntervalInput = document.querySelector('#viewingIntervalInput');
 const aiOnlineTimeoutInput = document.querySelector('#aiOnlineTimeoutInput');
@@ -179,12 +180,11 @@ const storageRefreshButton = document.querySelector('#storageRefresh');
 const storageCleanCachesButton = document.querySelector('#storageCleanCaches');
 const storageCard = document.querySelector('#storageCard');
 const remoteAccessCard = document.querySelector('#remoteAccessCard');
+const cinemaServiceCard = document.querySelector('#cinemaServiceCard');
 const remoteAccessUrl = document.querySelector('#remoteAccessUrl');
 const remoteAccessToken = document.querySelector('#remoteAccessToken');
 const remoteAccessStatus = document.querySelector('#remoteAccessStatus');
 const openCapturePageButton = document.querySelector('#openCapturePage');
-const openScreenPageButton = document.querySelector('#openScreenPage');
-const openRemotePageButton = document.querySelector('#openRemotePage');
 const isLocalCinemaHost = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(location.hostname);
 const initialBufferSelect = document.querySelector('#initialBufferSelect');
 const filmProfile = document.querySelector('#filmProfile');
@@ -661,6 +661,18 @@ async function loadViewingGuide() {
 }
 document.querySelector('#viewingGuideRetry').addEventListener('click', loadViewingGuide);
 
+function revealSettingsTab(button) {
+  if (!settingsNav || !button) return;
+  const left = button.offsetLeft;
+  const right = left + button.offsetWidth;
+  const padding = 16;
+  if (left < settingsNav.scrollLeft) {
+    settingsNav.scrollTo({ left: Math.max(0, left - padding), behavior: 'smooth' });
+  } else if (right > settingsNav.scrollLeft + settingsNav.clientWidth) {
+    settingsNav.scrollTo({ left: right - settingsNav.clientWidth + padding, behavior: 'smooth' });
+  }
+}
+
 function showSettingsPage(page) {
   document.querySelector('#settingsNames').hidden = page !== 'names';
   document.querySelector('#settingsViewing').hidden = page !== 'viewing';
@@ -671,13 +683,16 @@ function showSettingsPage(page) {
   document.querySelector('#settingsQuickMessages').hidden = page !== 'quick-messages';
   document.querySelector('#settingsCompanion').hidden = page !== 'companion';
   for (const button of viewingSettingsDialog.querySelectorAll('[data-settings-page]')) {
-    button.setAttribute('aria-pressed', String(button.dataset.settingsPage === page));
+    const active = button.dataset.settingsPage === page;
+    button.setAttribute('aria-pressed', String(active));
+    if (active) revealSettingsTab(button);
   }
 }
 
 async function openViewingSettings(page = 'viewing') {
   showSettingsPage(page);
   if (!viewingSettingsDialog.open) viewingSettingsDialog.showModal();
+  revealSettingsTab(viewingSettingsDialog.querySelector(`[data-settings-page="${page}"]`));
   if (page === 'names') {
     await Promise.all([aiProfiles.refresh(), refreshViewerName().catch(() => {
       viewerNameStatus.textContent = '未能读取观众名字，请重新打开设置。';
@@ -705,12 +720,9 @@ async function openViewingSettings(page = 'viewing') {
 
 async function loadRemoteAccessCard() {
   if (openCapturePageButton) openCapturePageButton.hidden = !isLocalCinemaHost;
-  if (!remoteAccessCard) return;
-  if (!isLocalCinemaHost) {
-    remoteAccessCard.hidden = true;
-    return;
-  }
-  remoteAccessCard.hidden = false;
+  if (cinemaServiceCard) cinemaServiceCard.hidden = !isLocalCinemaHost;
+  if (remoteAccessCard) remoteAccessCard.hidden = !isLocalCinemaHost;
+  if (!isLocalCinemaHost) return;
   if (remoteAccessStatus) remoteAccessStatus.textContent = '正在读取远程访问设置…';
   try {
     const data = await fetchJson('/api/remote-access/settings');
@@ -1904,16 +1916,6 @@ videoPlayer.addEventListener('seeked', () => {
   if (isLocalCinemaHost && activeRoom?.status === 'active' && currentMedia()?.remote) {
     setTimeout(() => void captureRoomEvidenceFrame(), 120);
   }
-});
-
-openCapturePageButton?.addEventListener('click', () => {
-  window.open('/capture', '_blank', 'noopener');
-});
-openScreenPageButton?.addEventListener('click', () => {
-  window.open('/screen', '_blank', 'noopener');
-});
-openRemotePageButton?.addEventListener('click', () => {
-  window.open('/remote', '_blank', 'noopener');
 });
 
 function setSidebarOpen(open) {
@@ -3883,6 +3885,46 @@ identitySettings.addEventListener('click', () => {
 });
 for (const button of viewingSettingsDialog.querySelectorAll('[data-settings-page]')) {
   button.addEventListener('click', () => void openViewingSettings(button.dataset.settingsPage));
+}
+if (settingsNav) {
+  // Desktop mouse wheel and drag scroll the overflowing settings tabs; touch uses native pan.
+  settingsNav.addEventListener('wheel', (event) => {
+    if (settingsNav.scrollWidth <= settingsNav.clientWidth) return;
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    event.preventDefault();
+    settingsNav.scrollLeft += event.deltaY;
+  }, { passive: false });
+  let navDrag = null;
+  let suppressNavClick = false;
+  settingsNav.addEventListener('pointerdown', (event) => {
+    if (event.pointerType !== 'mouse' || event.button !== 0 || settingsNav.scrollWidth <= settingsNav.clientWidth) return;
+    navDrag = { startX: event.clientX, startScroll: settingsNav.scrollLeft, moved: false };
+    suppressNavClick = false;
+  });
+  window.addEventListener('pointermove', (event) => {
+    if (!navDrag) return;
+    const dx = event.clientX - navDrag.startX;
+    if (!navDrag.moved && Math.abs(dx) < 5) return;
+    navDrag.moved = true;
+    suppressNavClick = true;
+    settingsNav.classList.add('dragging');
+    settingsNav.scrollLeft = navDrag.startScroll - dx;
+  });
+  function endNavDrag() {
+    if (!navDrag) return;
+    const moved = navDrag.moved;
+    navDrag = null;
+    settingsNav.classList.remove('dragging');
+    if (moved) setTimeout(() => { suppressNavClick = false; }, 0);
+  }
+  window.addEventListener('pointerup', endNavDrag);
+  window.addEventListener('pointercancel', endNavDrag);
+  settingsNav.addEventListener('click', (event) => {
+    if (!suppressNavClick) return;
+    event.preventDefault();
+    event.stopPropagation();
+    suppressNavClick = false;
+  }, true);
 }
 viewingSettingsRetry.addEventListener('click', () => { void loadViewingCadence().catch(() => {}); });
 viewingSettingsClose.addEventListener('click', () => viewingSettingsDialog.close());

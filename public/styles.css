@@ -266,6 +266,10 @@ a:focus-visible {
   display: none !important;
 }
 
+a.room-button {
+  text-decoration: none;
+}
+
 /* ==========================================================================
    2. Shared Controls, Pills & Buttons (High-Contrast Glint System)
    ========================================================================== */
@@ -4114,11 +4118,24 @@ button.icon-tool-button,
 .cinema-settings-nav {
   display: flex;
   gap: 6px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   padding: 0 20px 10px;
   border-bottom: 1px solid rgba(154, 180, 204, 0.16);
   flex-shrink: 0;
   overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
   scrollbar-width: none;
+  cursor: grab;
+  user-select: none;
+}
+
+.cinema-settings-nav.dragging {
+  cursor: grabbing;
 }
 
 .cinema-settings-nav::-webkit-scrollbar {
@@ -4127,6 +4144,7 @@ button.icon-tool-button,
 
 .cinema-settings-nav button {
   position: relative;
+  flex: 0 0 auto;
   padding: 8px 13px;
   border: 1px solid transparent;
   border-radius: 10px 4px 10px 4px;
