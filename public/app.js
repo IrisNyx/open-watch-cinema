@@ -1206,114 +1206,113 @@ function roomIsWritable() {
   return Boolean(selectedRoom && activeRoom && selectedRoom.id === activeRoom.id && selectedRoom.status === 'active');
 }
 
-// 多音轨影片在 Safari / iPad 上会把所有 default 音轨一起播放；只保留选中的一条。
+// 多音轨影片由服务端按 ?audio=N 只启用所选音轨（Safari/iPad 会混播所有默认音轨）。
 const AUDIO_LANGUAGE_NAMES = {
   eng: '英语', chi: '中文', zho: '中文', zh: '中文', cmn: '国语', yue: '粤语',
   jpn: '日语', kor: '韩语', fra: '法语', fre: '法语', spa: '西班牙语', deu: '德语',
   ger: '德语', ita: '意大利语', rus: '俄语', por: '葡萄牙语', tha: '泰语'
 };
-let audioTrackSignature = '';
-let boundAudioTrackList = null;
-
-function bindAudioTrackList() {
-  const list = videoPlayer.audioTracks;
-  if (!list || list === boundAudioTrackList) return;
-  boundAudioTrackList = list;
-  try {
-    list.addEventListener?.('addtrack', syncAudioTracks);
-    list.addEventListener?.('removetrack', syncAudioTracks);
-    list.addEventListener?.('change', syncAudioTracks);
-  } catch { /* ignore */ }
-}
-
-function availableAudioTracks() {
-  const list = videoPlayer.audioTracks;
-  if (!list) return [];
-  const tracks = [];
-  for (let index = 0; index < list.length; index += 1) {
-    if (list[index]) tracks.push(list[index]);
-  }
-  return tracks;
-}
-
-function audioTrackOptionLabel(track, index, duplicates) {
-  const rawLanguage = String(track.language || '').trim().toLowerCase();
-  const language = AUDIO_LANGUAGE_NAMES[rawLanguage]
-    || (rawLanguage && rawLanguage !== 'und' ? rawLanguage.toUpperCase() : '');
-  const label = String(track.label || '').trim();
-  let text;
-  if (label && language) text = label.includes(language) ? label : `${label} · ${language}`;
-  else if (label) text = label;
-  else if (language) text = language;
-  else if (track.kind) text = track.kind;
-  else text = `音轨 ${index + 1}`;
-  if (duplicates > 1) text += ` · #${index + 1}`;
-  return text;
-}
+let audioTrackLoadToken = 0;
+let audioTrackInfo = { mediaId: null, tracks: [] };
 
 function resetAudioTrackState() {
-  audioTrackSignature = '';
+  audioTrackLoadToken += 1;
+  audioTrackInfo = { mediaId: null, tracks: [] };
   audioTrackSelect?.replaceChildren();
   if (audioPicker) audioPicker.hidden = true;
 }
 
-function applyAudioTrackChoice(index, { persist = true } = {}) {
-  const tracks = availableAudioTracks();
-  if (!tracks.length) return;
-  const selected = Math.min(Math.max(0, Number(index) || 0), tracks.length - 1);
-  tracks.forEach((track, trackIndex) => {
-    const enabled = trackIndex === selected;
-    if (track.enabled === enabled) return;
-    try { track.enabled = enabled; } catch { /* Browser may reject track toggling; keep UI choice. */ }
-  });
-  if (audioTrackSelect) audioTrackSelect.value = String(selected);
-  if (persist && activeMediaId) {
-    try { localStorage.setItem('owc-audio-track:' + activeMediaId, String(selected)); } catch { /* ignore */ }
+function storedAudioTrackIndex(mediaId, count = Infinity) {
+  try {
+    const stored = Number(localStorage.getItem('owc-audio-track:' + mediaId));
+    if (Number.isInteger(stored) && stored >= 0 && stored < count) return stored;
+  } catch { /* ignore */ }
+  return 0;
+}
+
+function streamUrlWithAudio(streamUrl, index) {
+  if (!streamUrl) return streamUrl;
+  try {
+    const url = new URL(streamUrl, location.origin);
+    url.searchParams.set('audio', String(index));
+    return url.pathname + url.search;
+  } catch {
+    return streamUrl + (streamUrl.includes('?') ? '&' : '?') + 'audio=' + encodeURIComponent(index);
   }
 }
 
-function syncAudioTracks() {
-  if (!audioPicker || !audioTrackSelect) return;
-  bindAudioTrackList();
-  const tracks = availableAudioTracks();
-  if (tracks.length <= 1) {
+function audioTrackBaseLabel(track, index) {
+  const raw = String(track?.language || '').trim().toLowerCase();
+  const language = AUDIO_LANGUAGE_NAMES[raw]
+    || (raw && raw !== 'und' ? raw.toUpperCase() : '');
+  const channels = Number(track?.channels);
+  const layout = channels === 6 ? '5.1' : channels === 2 ? '立体声' : channels === 1 ? '单声道'
+    : channels > 0 ? `${channels} 声道` : '';
+  let label = language || `音轨 ${index + 1}`;
+  if (layout) label += ` · ${layout}`;
+  return label;
+}
+
+function renderAudioTrackOptions(item, tracks) {
+  audioTrackInfo = { mediaId: item.id, tracks };
+  audioTrackSelect.replaceChildren();
+  if (!tracks.length || tracks.length <= 1) {
     audioPicker.hidden = true;
     return;
   }
-  const signature = tracks.map((track) => [track.language || '', track.label || '', track.kind || ''].join(':')).join('|');
-  if (signature !== audioTrackSignature) {
-    audioTrackSignature = signature;
-    const labels = tracks.map((track, index) => {
-      const rawLanguage = String(track.language || '').trim().toLowerCase();
-      const language = AUDIO_LANGUAGE_NAMES[rawLanguage]
-        || (rawLanguage && rawLanguage !== 'und' ? rawLanguage.toUpperCase() : '');
-      const base = String(track.label || '').trim() || language || track.kind || `音轨 ${index + 1}`;
-      return base;
-    });
-    const counts = new Map();
-    for (const label of labels) counts.set(label, (counts.get(label) || 0) + 1);
-    audioTrackSelect.replaceChildren();
-    tracks.forEach((track, index) => {
-      const option = document.createElement('option');
-      option.value = String(index);
-      option.textContent = audioTrackOptionLabel(track, index, counts.get(labels[index]) || 1);
-      audioTrackSelect.append(option);
-    });
-    audioPicker.hidden = false;
-    let selected = 0;
-    try {
-      const stored = activeMediaId ? Number(localStorage.getItem('owc-audio-track:' + activeMediaId)) : NaN;
-      if (Number.isInteger(stored) && stored >= 0 && stored < tracks.length) selected = stored;
-    } catch { /* ignore */ }
-    applyAudioTrackChoice(selected, { persist: false });
+  const bases = tracks.map((track, index) => audioTrackBaseLabel(track, index));
+  const counts = new Map();
+  for (const label of bases) counts.set(label, (counts.get(label) || 0) + 1);
+  tracks.forEach((track, index) => {
+    const option = document.createElement('option');
+    option.value = String(index);
+    const suffix = (counts.get(bases[index]) || 1) > 1 ? ` · #${index + 1}` : '';
+    option.textContent = bases[index] + suffix;
+    audioTrackSelect.append(option);
+  });
+  const selected = storedAudioTrackIndex(item.id, tracks.length);
+  audioTrackSelect.value = String(selected);
+  audioPicker.hidden = false;
+}
+
+async function loadAudioTracksForMedia(item) {
+  if (!item) {
+    resetAudioTrackState();
     return;
   }
-  const selected = Math.min(Math.max(0, Number(audioTrackSelect.value) || 0), tracks.length - 1);
-  tracks.forEach((track, index) => {
-    const enabled = index === selected;
-    if (track.enabled === enabled) return;
-    try { track.enabled = enabled; } catch { /* ignore */ }
-  });
+  const token = audioTrackLoadToken;
+  const mediaId = item.id;
+  try {
+    const payload = await fetchJson(`/api/media/${encodeURIComponent(mediaId)}/audio-tracks`);
+    if (token !== audioTrackLoadToken || activeMediaId !== mediaId) return;
+    renderAudioTrackOptions(item, Array.isArray(payload.tracks) ? payload.tracks : []);
+  } catch {
+    // 音轨探测失败时继续播放默认音轨，不影响正片。
+  }
+}
+
+function changeAudioTrack(index) {
+  const item = currentMedia();
+  if (!item || audioTrackInfo.mediaId !== item.id || audioTrackInfo.tracks.length <= 1) return;
+  const selected = Math.min(Math.max(0, Number(index) || 0), audioTrackInfo.tracks.length - 1);
+  try { localStorage.setItem('owc-audio-track:' + item.id, String(selected)); } catch { /* ignore */ }
+  audioTrackSelect.value = String(selected);
+  const wasPlaying = !videoPlayer.paused;
+  const resumeAt = Number.isFinite(videoPlayer.currentTime) ? videoPlayer.currentTime : 0;
+  const mediaId = item.id;
+  videoPlayer.src = streamUrlWithAudio(item.streamUrl, selected);
+  videoPlayer.addEventListener('loadedmetadata', () => {
+    if (activeMediaId !== mediaId) return;
+    try {
+      const limit = Number.isFinite(videoPlayer.duration) && videoPlayer.duration > 0
+        ? Math.max(0, videoPlayer.duration - 0.2) : resumeAt;
+      videoPlayer.currentTime = Math.min(resumeAt, limit);
+    } catch { /* ignore */ }
+    if (wasPlaying) videoPlayer.play().catch(() => {});
+  }, { once: true });
+  videoPlayer.load();
+  const label = audioTrackSelect.selectedOptions?.[0]?.textContent || `音轨 ${selected + 1}`;
+  setPlayerNotice(`已切换音轨：${label}`);
 }
 
 function setPlayerNotice(text, isError = false) {
@@ -2441,12 +2440,10 @@ function chooseMedia(item, { force = false, seekMs = null, preserveRoom = false 
 
   resetAudioTrackState();
   videoPlayer.pause();
-  videoPlayer.src = item.streamUrl;
+  videoPlayer.src = streamUrlWithAudio(item.streamUrl, storedAudioTrackIndex(item.id));
   setupSubtitles(item);
   videoPlayer.load();
-  for (const delay of [0, 200, 800, 2000]) {
-    setTimeout(() => { if (activeMediaId === item.id) syncAudioTracks(); }, delay);
-  }
+  void loadAudioTracksForMedia(item);
   playerShell.classList.add('has-media');
   setNowPlayingTitle(item);
   setPlayerNotice('');
@@ -4097,13 +4094,7 @@ videoPlayer.addEventListener('error', () => {
   );
 });
 
-for (const audioEventName of ['loadedmetadata', 'loadeddata', 'canplay', 'playing', 'play', 'progress', 'suspend', 'durationchange']) {
-  videoPlayer.addEventListener(audioEventName, () => syncAudioTracks());
-}
-setInterval(() => {
-  if (activeMediaId && videoPlayer.readyState >= 1) syncAudioTracks();
-}, 1500);
-audioTrackSelect?.addEventListener('change', () => applyAudioTrackChoice(audioTrackSelect.value));
+audioTrackSelect?.addEventListener('change', () => changeAudioTrack(audioTrackSelect.value));
 
 videoPlayer.addEventListener('loadedmetadata', () => {
   if (!activeMediaId) return;

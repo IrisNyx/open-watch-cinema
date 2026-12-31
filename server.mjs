@@ -33,6 +33,10 @@ import {
 } from './src/media/quark-remote.mjs';
 import { probeQuarkStream, proxyQuarkStream, quarkUpstreamHeaders } from './src/media/quark-stream.mjs';
 import { extractQuarkSubtitles, cuesInRange, cuesToWebVtt, createQuarkDialogueStore } from './src/media/quark-subtitles.mjs';
+import {
+  inspectLocalMp4AudioTracks, inspectRemoteMp4AudioTracks,
+  buildAudioTrackPatches, createPatchTransform
+} from './src/media/mp4-audio-tracks.mjs';
 import { randomUUID } from 'node:crypto';
 import { openBrowser } from './src/media/browser-launcher.mjs';
 import { appendFileSync, createReadStream, createWriteStream, existsSync } from 'node:fs';
@@ -1073,6 +1077,59 @@ function expectedRoomMatches(request, response, room) {
   return true;
 }
 
+const audioTrackCache = new Map();
+
+function audioTrackFingerprint(item) {
+  return item.remote
+    ? `remote:${item.remote.fid || ''}:${item.remote.updatedAt || ''}:${item.size || 0}`
+    : `local:${item.absolutePath || ''}:${item.size || 0}:${item.modifiedAt || ''}`;
+}
+
+async function audioTrackInfoFor(item) {
+  const fingerprint = audioTrackFingerprint(item);
+  const cached = audioTrackCache.get(item.id);
+  if (cached && cached.fingerprint === fingerprint) return cached;
+  let tracks = [];
+  if (item.remote) {
+    const source = quarkRemote.streamSource(item.id);
+    if (!source) throw new Error('夸克片源已移除。');
+    tracks = await inspectRemoteMp4AudioTracks({
+      url: source.streamUrl,
+      headers: quarkUpstreamHeaders(source),
+      size: Number(item.size) || 0
+    });
+  } else if (item.absolutePath && /\.(?:mp4|m4v|mov)$/i.test(item.absolutePath)) {
+    tracks = await inspectLocalMp4AudioTracks(item.absolutePath);
+  }
+  const info = { fingerprint, tracks };
+  audioTrackCache.delete(item.id);
+  audioTrackCache.set(item.id, info);
+  while (audioTrackCache.size > 200) audioTrackCache.delete(audioTrackCache.keys().next().value);
+  return info;
+}
+
+function requestedAudioTrackIndex(request, tracks) {
+  if (!tracks.length) return 0;
+  let raw = null;
+  try {
+    raw = new URL(request.url || '/', 'http://127.0.0.1').searchParams.get('audio');
+  } catch { raw = null; }
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0) return 0;
+  return Math.min(parsed, tracks.length - 1);
+}
+
+async function audioPatchesForRequest(request, item) {
+  try {
+    const info = await audioTrackInfoFor(item);
+    if (info.tracks.length <= 1) return [];
+    return buildAudioTrackPatches(info.tracks, requestedAudioTrackIndex(request, info.tracks));
+  } catch (error) {
+    console.warn('音轨信息读取失败：' + (error?.message || String(error)));
+    return [];
+  }
+}
+
 async function mediaDeletePreview(item) {
   const { revision, ...usage } = await filmLibrary.spaceUsage(item.id);
   let preview = releasePreviews.get(item.id);
@@ -1269,10 +1326,12 @@ async function streamMedia(request, response, item) {
       sendText(response, 404, '夸克片源已移除，请重新同步。');
       return;
     }
-    await proxyQuarkStream(request, response, source);
+    const patches = await audioPatchesForRequest(request, item);
+    await proxyQuarkStream(request, response, source, { patches });
     return;
   }
 
+  const patches = await audioPatchesForRequest(request, item);
   const fileStat = await stat(item.absolutePath);
   const size = fileStat.size;
   const rangeHeader = request.headers.range;
@@ -1299,7 +1358,9 @@ async function streamMedia(request, response, item) {
       return;
     }
 
-    createReadStream(item.absolutePath, { start: range.start, end: range.end }).pipe(response);
+    const fileStream = createReadStream(item.absolutePath, { start: range.start, end: range.end });
+    if (patches.length) fileStream.pipe(createPatchTransform(range.start, patches)).pipe(response);
+    else fileStream.pipe(response);
     return;
   }
 
@@ -1315,7 +1376,9 @@ async function streamMedia(request, response, item) {
     return;
   }
 
-  createReadStream(item.absolutePath).pipe(response);
+  const fullStream = createReadStream(item.absolutePath);
+  if (patches.length) fullStream.pipe(createPatchTransform(0, patches)).pipe(response);
+  else fullStream.pipe(response);
 }
 
 async function serveSubtitle(response, item, subtitleId) {
@@ -3287,6 +3350,29 @@ if (request.method === 'GET' && subtitleMatch) {
     return true;
   }
   await serveSubtitle(response, item, decodeURIComponent(subtitleMatch[2]));
+  return true;
+}
+
+const audioTracksMatch = /^\/api\/media\/([a-f0-9]{24})\/audio-tracks$/.exec(pathname);
+if (request.method === 'GET' && audioTracksMatch) {
+  const item = mediaById.get(audioTracksMatch[1]);
+  if (!item) {
+    sendJson(response, 404, { error: 'Media not found.' });
+    return true;
+  }
+  try {
+    const info = await audioTrackInfoFor(item);
+    sendJson(response, 200, {
+      tracks: info.tracks.map((track, index) => ({
+        index,
+        language: track.language || 'und',
+        channels: track.channels || null,
+        default: (Number(track.originalFlags) & 1) === 1
+      }))
+    });
+  } catch (error) {
+    sendJson(response, 200, { tracks: [], error: error?.message || String(error) });
+  }
   return true;
 }
 

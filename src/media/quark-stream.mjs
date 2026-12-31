@@ -1,5 +1,6 @@
 // 夸克 MP4 直链的 Range 转发与探测。
 import { Readable } from 'node:stream';
+import { createPatchTransform } from './mp4-audio-tracks.mjs';
 
 const BROWSER_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
 
@@ -47,7 +48,7 @@ function writeText(response, statusCode, message) {
   response.end(body);
 }
 
-export async function proxyQuarkStream(request, response, source, { fetchImpl = globalThis.fetch } = {}) {
+export async function proxyQuarkStream(request, response, source, { fetchImpl = globalThis.fetch, patches = [] } = {}) {
   const controller = new AbortController();
   const abort = () => {
     controller.abort();
@@ -87,6 +88,11 @@ export async function proxyQuarkStream(request, response, source, { fetchImpl = 
     if (value) headers[name] = value;
   }
   if (!headers['accept-ranges']) headers['accept-ranges'] = 'bytes';
+  let rangeStart = 0;
+  if (upstream.status === 206) {
+    const match = /^bytes (\d+)-/.exec(upstream.headers.get('content-range') || '');
+    if (match) rangeStart = Number(match[1]);
+  }
   response.writeHead(upstream.status, headers);
   if (request.method === 'HEAD' || !upstream.body) {
     await upstream.body?.cancel?.();
@@ -94,11 +100,20 @@ export async function proxyQuarkStream(request, response, source, { fetchImpl = 
     return;
   }
   const body = Readable.fromWeb(upstream.body);
+  const patcher = Array.isArray(patches) && patches.length ? createPatchTransform(rangeStart, patches) : null;
   body.on('error', (error) => {
+    if (!response.destroyed) response.destroy(error);
+  });
+  patcher?.on('error', (error) => {
     if (!response.destroyed) response.destroy(error);
   });
   response.on('close', () => {
     if (!body.destroyed) body.destroy();
+    if (patcher && !patcher.destroyed) patcher.destroy();
   });
-  body.pipe(response);
+  if (patcher) {
+    body.pipe(patcher).pipe(response);
+  } else {
+    body.pipe(response);
+  }
 }
