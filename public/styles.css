@@ -3513,36 +3513,37 @@ button.icon-tool-button,
   padding: 0.14rem 0.5rem;
   border: 1px solid var(--line);
   border-radius: var(--radius-pill);
-  background: rgba(12, 22, 34, 0.84);
+  background: var(--control-bg);
   color: var(--silver-muted);
   font-size: 0.7rem;
   font-weight: 650;
   line-height: 1.25;
 }
 
+/* Use theme tokens so light skins repaint the badge with the rest of the card. */
 .compatibility-badge.status-ready {
-  border-color: rgba(83, 150, 168, 0.56);
-  background: rgba(18, 41, 51, 0.88);
+  border-color: var(--line-strong);
+  background: var(--control-bg);
   color: var(--mint-light);
 }
 
 .compatibility-badge.status-error {
-  border-color: rgba(233, 161, 150, 0.45);
-  background: rgba(61, 27, 29, 0.88);
-  color: #f3c1b8;
+  border-color: var(--line-strong);
+  background: var(--control-bg);
+  color: var(--danger);
 }
 
 .compatibility-badge.status-prepared {
-  border-color: rgba(164, 152, 208, 0.44);
-  background: rgba(38, 33, 58, 0.88);
+  border-color: var(--line-strong);
+  background: var(--control-bg);
   color: var(--violet-light);
 }
 
 .compatibility-badge.status-processing,
 .compatibility-badge.status-checking {
-  border-color: rgba(138, 190, 224, 0.44);
-  background: rgba(20, 38, 56, 0.88);
-  color: #c2e0f4;
+  border-color: var(--line-strong);
+  background: var(--control-bg);
+  color: var(--blue-bright);
 }
 
 /* Organize-only per-card tools (hidden outside organize mode) */

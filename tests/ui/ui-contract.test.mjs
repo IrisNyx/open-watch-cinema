@@ -470,6 +470,7 @@ test('cinema presentation uses a unified low-glare moonlight film palette and da
   assert.match(css, /body\s*\{[\s\S]*?radial-gradient\(ellipse at 15% 8%, rgba\(129, 178, 214, 0\.14\)/);
   assert.match(css, /#messageList \.message-item > p,\s*\.danmaku-item/);
   assert.match(css, /#messageList \.message-item\.sender-ai strong\s*\{\s*color:\s*#85abc7;/);
+  assert.match(css, /\.compatibility-badge\.status-ready\s*\{[\s\S]*?background:\s*var\(--control-bg\);/);
   assert.doesNotMatch(css, /#messageList \.message-item\.sender-ai > p/);
   assert.match(activityCss, /border-radius:\s*var\(--radius-shell\);/);
   assert.match(notebookCss, /color-scheme:\s*dark;/);
