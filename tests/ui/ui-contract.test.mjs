@@ -537,13 +537,13 @@ test('multi-device links work from public pages, settings tabs scroll sideways, 
   assert.match(screenHtml, /id="soloPlayButton"/);
   assert.match(screenHtml, /id="soloExitButton"/);
   assert.match(screenJs, /function startSolo\(item\)/);
-  assert.match(screenJs, /if \(soloMode\) return;/);
-  assert.match(screenJs, /if \(soloMode\) stopSolo\(\{ showIdle: false \}\);/);
+  assert.match(screenJs, /\/api\/solo\/playback/);
+  assert.match(screenJs, /if \(soloMode\) clearSoloLocal\(\{ showIdle: false \}\);/);
   assert.match(screenJs, /soloExitButton\.addEventListener\('click'/);
 });
 
 
-test('main static assets are versioned and uncached, while phone remote can open a room alone', async () => {
+test('main static assets are versioned and uncached, while phone remote pairs solo playback and opens rooms', async () => {
   const [html, app, remoteHtml, remoteJs, server] = await Promise.all([
     read('public/index.html'),
     read('public/app.js'),
@@ -556,7 +556,37 @@ test('main static assets are versioned and uncached, while phone remote can open
   assert.match(app, /from '\.\/theme-manager\.js\?v=[^']+'/);
   assert.match(server, /'cache-control': 'no-store'/);
   assert.match(remoteHtml, /<section id="idlePanel" class="panel">/);
-  assert.match(remoteHtml, /一个人看也可以直接开房/);
-  assert.match(remoteJs, /openRoomButton\.textContent = actionBusy \? '正在开房…' : '开房放映'/);
+  assert.match(remoteHtml, /配对放映（一个人看）/);
+  assert.match(remoteHtml, /开房（把望拉进来）/);
+  assert.match(remoteHtml, /id="historyBar"/);
+  assert.match(remoteHtml, /目前你一个人在看/);
+  assert.match(remoteJs, /配对放映（一个人看）/);
+  assert.match(remoteJs, /\/api\/solo\/start/);
+  assert.match(remoteJs, /\/api\/solo\/playback/);
+  assert.match(remoteJs, /\/api\/solo\/stop/);
   assert.match(remoteJs, /fetchJson\('\/api\/rooms\/open'/);
+});
+
+
+test('paired solo playback has its own shareable state, while opening a room clears it', async () => {
+  const [server, screenHtml, screenJs, remoteHtml, remoteJs] = await Promise.all([
+    read('server.mjs'),
+    read('public/screen.html'),
+    read('public/screen.js'),
+    read('public/remote.html'),
+    read('public/remote.js')
+  ]);
+  assert.match(server, /pathname === '\/api\/solo\/start'/);
+  assert.match(server, /pathname === '\/api\/solo\/playback'/);
+  assert.match(server, /pathname === '\/api\/solo\/stop'/);
+  assert.match(server, /solo: publicSoloPlayback\(\)/);
+  assert.match(server, /soloPlayback = null;\s*roomEvents\.publish\('room', room\.id\)/);
+  assert.match(screenHtml, /等待手机遥控端配对或开房/);
+  assert.match(screenJs, /client: 'screen'/);
+  assert.match(screenJs, /stateVersion: appliedSoloStateVersion/);
+  assert.match(remoteHtml, /id="pairButton"/);
+  assert.match(remoteHtml, /id="bringWangButton"/);
+  assert.match(remoteJs, /function updateStartButtons/);
+  assert.match(remoteJs, /历史|往期|loadHistoryMessages/);
+  assert.match(remoteJs, /目前你一个人在看/);
 });

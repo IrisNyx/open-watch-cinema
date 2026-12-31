@@ -391,6 +391,8 @@ const cleanup = createCleanupCoordinator({
   }
 });
 let shelf = { folders: [], retainedFilms: [], issues: [], notices: [] };
+// One-person paired playback between the big screen and the phone remote; no room/companion record.
+let soloPlayback = null;
 let lastCatalog = null;
 let lastSubtitleTracks = null;
 let scanInProgress = null;
@@ -566,6 +568,21 @@ function publicSession(session) {
     writable: session.status === 'active',
     aiAvailable: session.status === 'active',
     frameProcessingAvailable: session.status === 'active'
+  };
+}
+
+function publicSoloPlayback() {
+  if (!soloPlayback) return null;
+  const item = mediaById.get(soloPlayback.mediaId);
+  if (!item) return null;
+  return {
+    mediaId: soloPlayback.mediaId,
+    mediaTitle: item.title,
+    lastPositionMs: Math.max(0, Math.round(soloPlayback.positionMs)),
+    playbackState: soloPlayback.playbackState,
+    seekVersion: soloPlayback.seekVersion,
+    stateVersion: soloPlayback.stateVersion,
+    updatedAt: new Date(soloPlayback.updatedAt).toISOString()
   };
 }
 
@@ -2351,8 +2368,81 @@ async function handleRoomRoutes({ request, response, url, pathname, signal }) {
 if (request.method === 'GET' && pathname === '/api/rooms') {
   sendJson(response, 200, {
     activeRoom: publicSession(getActiveSession(database)),
+    solo: publicSoloPlayback(),
     rooms: listSessions(database).map(publicSession)
   });
+  return true;
+}
+
+if (request.method === 'GET' && pathname === '/api/solo') {
+  sendJson(response, 200, { solo: publicSoloPlayback() });
+  return true;
+}
+
+if (request.method === 'POST' && pathname === '/api/solo/start') {
+  if (!viewerRequest(request)) { sendJson(response, 403, { error: '请先登录远程影院。' }); return true; }
+  const body = await readJsonBody(request);
+  if (getActiveSession(database)) {
+    sendJson(response, 409, { error: '当前正在开房，请先结束房间再配对放映。' });
+    return true;
+  }
+  const item = mediaById.get(String(body?.mediaId || ''));
+  if (!item) {
+    sendJson(response, 404, { error: 'Select a film from the current library before starting a paired screening.' });
+    return true;
+  }
+  if (filesystemEdits.has(item.id) || activeJobForMedia(item.id) || activeAiJobForMedia(item.id)?.operation === 'upgrade'
+      || activeRemoteDownloadForMedia(item.id)) {
+    sendJson(response, 409, { error: '影片整理完成后即可放映。' });
+    return true;
+  }
+  soloPlayback = {
+    mediaId: item.id,
+    positionMs: Math.max(0, Math.round(Number(body.mediaTimeMs) || 0)),
+    playbackState: body.playbackState === 'paused' ? 'paused' : 'playing',
+    seekVersion: 1,
+    stateVersion: 1,
+    updatedAt: Date.now()
+  };
+  sendJson(response, 201, { solo: publicSoloPlayback() });
+  return true;
+}
+
+if (request.method === 'POST' && pathname === '/api/solo/playback') {
+  if (!viewerRequest(request)) { sendJson(response, 403, { error: '请先登录远程影院。' }); return true; }
+  if (!soloPlayback) {
+    sendJson(response, 409, { code: 'SOLO_UNAVAILABLE', error: '当前没有正在进行的一人放映。' });
+    return true;
+  }
+  const body = await readJsonBody(request);
+  const client = body.client === 'screen' ? 'screen' : 'remote';
+  const echoVersion = Number(body.stateVersion);
+  if (client === 'screen' && Number.isFinite(echoVersion) && echoVersion !== soloPlayback.stateVersion) {
+    sendJson(response, 200, { solo: publicSoloPlayback(), accepted: false });
+    return true;
+  }
+  let bumped = false;
+  const nextPlayback = body.playbackState === 'playing' ? 'playing'
+    : body.playbackState === 'paused' ? 'paused' : soloPlayback.playbackState;
+  if (nextPlayback !== soloPlayback.playbackState) {
+    soloPlayback.playbackState = nextPlayback;
+    bumped = true;
+  }
+  if (body.seeked === true) {
+    soloPlayback.seekVersion += 1;
+    bumped = true;
+  }
+  soloPlayback.positionMs = Math.max(0, Math.round(Number(body.mediaTimeMs) || 0));
+  if (bumped) soloPlayback.stateVersion += 1;
+  soloPlayback.updatedAt = Date.now();
+  sendJson(response, 200, { solo: publicSoloPlayback(), accepted: true });
+  return true;
+}
+
+if (request.method === 'POST' && pathname === '/api/solo/stop') {
+  if (!viewerRequest(request)) { sendJson(response, 403, { error: '请先登录远程影院。' }); return true; }
+  soloPlayback = null;
+  sendJson(response, 200, { ok: true, solo: null });
   return true;
 }
 
@@ -2403,6 +2493,7 @@ if (request.method === 'POST' && pathname === '/api/rooms/open') {
     const room = openSession(database, {
       mediaId: item.id, mediaTitle: item.title, openingMessage: hasOpeningMessage ? openingMessage : undefined, resume
     });
+    soloPlayback = null;
     roomEvents.publish('room', room.id);
     codexScreening.reconcile();
     chatScreening?.reconcile();

@@ -63,20 +63,20 @@
     <div id="interactionLayer" aria-hidden="true"></div>
     <div id="subtitleLayer" aria-live="off"></div>
     <div id="topBar">
-      <span class="title" id="screenTitle">等待房间…</span>
+      <span class="title" id="screenTitle">等待配对或开房…</span>
       <select id="screenAudioSelect" aria-label="音轨" hidden></select>
-      <button type="button" id="soloExitButton" hidden>退出单人放映</button>
+      <button type="button" id="soloExitButton" hidden>结束单人放映</button>
       <button type="button" id="screenFullscreenButton">全屏</button>
     </div>
     <p id="statusText" role="status"></p>
     <section id="idleOverlay" class="overlay">
       <div class="overlay-card">
         <h1>大屏放映端</h1>
-        <p id="idleMessage">等待手机端开启房间…<br>打开「影院设置 → 多端模式」里的手机遥控端，选择影片并开房。</p>
+        <p id="idleMessage">等待手机遥控端配对或开房…<br>打开「影院设置 → 多端模式」里的手机遥控端，选择影片后点「配对放映」一个人看，或点「开房」把望拉进来一起看。</p>
         <div id="soloPanel">
-          <p>不开房间也可以直接选一部影片单人试播，适合先测试大屏播放；不会触发陪看、弹幕或房间记录。</p>
+          <p>也可以在下方直接选片开始单人放映；手机遥控端打开后会自动接上，配对后由手机控制暂停、前后跳转和进度条。</p>
           <select id="soloFilmSelect" aria-label="选择单人放映影片"></select>
-          <button type="button" id="soloPlayButton">单人放映</button>
+          <button type="button" id="soloPlayButton">开始单人放映</button>
         </div>
       </div>
     </section>
@@ -87,6 +87,6 @@
       </div>
     </section>
   </main>
-  <script src="/screen.js?v=20270101-2"></script>
+  <script src="/screen.js?v=20270101-3"></script>
 </body>
 </html>

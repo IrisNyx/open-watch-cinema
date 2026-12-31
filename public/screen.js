@@ -47,6 +47,11 @@
   let laneIndex = 0;
   let controlsHideTimer = null;
   let soloMode = false;
+  let soloState = null;
+  let appliedSoloSeekVersion = null;
+  let appliedSoloStateVersion = null;
+  let lastSoloReportAt = 0;
+  let soloStartBusy = false;
   let soloFilms = [];
   let soloFilmsLoaded = false;
   let soloFilmsLoading = false;
@@ -331,21 +336,30 @@
     }
   }
 
-  function startSolo(item) {
-    if (!item) return;
+  async function enterSoloMedia(solo) {
+    const payload = await fetchJson('/api/media');
+    const item = (payload.items || []).find((entry) => entry.id === solo.mediaId);
+    if (!item) {
+      soloMode = false;
+      media = null;
+      setStatus('当前单人放映的影片不在片库中。', true);
+      return;
+    }
     soloMode = true;
     activeRoom = null;
     loadedRoomId = null;
     media = item;
-    appliedSeekVersion = null;
-    pendingSeekMs = null;
-    applyingSeek = false;
+    soloState = solo;
+    appliedSoloSeekVersion = solo.seekVersion;
+    appliedSoloStateVersion = solo.stateVersion;
+    pendingSeekMs = Math.max(0, Number(solo.lastPositionMs) || 0);
+    applyingSeek = true;
     resetOverlayLayers();
-    titleEl.textContent = item.title || item.id || '';
+    titleEl.textContent = item.title || solo.mediaTitle || '';
     idleOverlay.hidden = true;
     startOverlay.hidden = true;
     soloExitButton.hidden = false;
-    video.controls = true;
+    video.controls = false;
     let stored = 0;
     try {
       const raw = Number(localStorage.getItem('owc-audio-track:' + item.id));
@@ -360,16 +374,20 @@
     video.pause();
     video.src = streamUrlWithAudio(item.streamUrl, selectedAudio);
     video.load();
-    setStatus('单人放映 · 未连接房间（不上报进度，不触发陪看）');
-    video.play().then(() => { startOverlay.hidden = true; showControlsBriefly(); })
-      .catch(() => { startOverlay.hidden = false; });
+    setStatus('配对放映中 · 可由手机遥控端控制进度');
   }
 
-  function stopSolo({ showIdle = true } = {}) {
+  function clearSoloLocal({ showIdle = true } = {}) {
     soloMode = false;
+    soloState = null;
     activeRoom = null;
     loadedRoomId = null;
     media = null;
+    appliedSoloSeekVersion = null;
+    appliedSoloStateVersion = null;
+    appliedSeekVersion = null;
+    pendingSeekMs = null;
+    applyingSeek = false;
     resetOverlayLayers();
     video.pause();
     video.removeAttribute('src');
@@ -379,12 +397,80 @@
     audioSelect.replaceChildren();
     audioSelect.hidden = true;
     soloExitButton.hidden = true;
-    titleEl.textContent = '等待房间…';
+    titleEl.textContent = '等待配对或开房…';
     setStatus('');
     if (showIdle) {
       startOverlay.hidden = true;
       idleOverlay.hidden = false;
       void ensureSoloFilms();
+    }
+  }
+
+  function applySoloState(solo) {
+    if (!soloMode || !media || media.id !== solo.mediaId) return;
+    soloState = solo;
+    const targetMs = Math.max(0, Number(solo.lastPositionMs) || 0);
+    const playing = solo.playbackState === 'playing';
+    if (appliedSoloSeekVersion === null) appliedSoloSeekVersion = solo.seekVersion;
+    if (solo.seekVersion !== appliedSoloSeekVersion) {
+      appliedSoloSeekVersion = solo.seekVersion;
+      applyingSeek = true;
+      pendingSeekMs = targetMs;
+      if (video.readyState >= 1 && !video.seeking) applyPendingSeek();
+    }
+    appliedSoloStateVersion = solo.stateVersion;
+    if (playing) {
+      if (video.paused && video.readyState >= 1) {
+        video.play().then(() => { startOverlay.hidden = true; showControlsBriefly(); })
+          .catch(() => { startOverlay.hidden = false; });
+      }
+    } else if (!video.paused) {
+      video.pause();
+    }
+    showControlsBriefly();
+  }
+
+  async function reportSoloPlayback({ force = false } = {}) {
+    if (!soloMode || !soloState || !media || video.readyState < 1 || video.seeking || applyingSeek) return;
+    if (!force && video.paused) return;
+    const now = Date.now();
+    if (!force && now - lastSoloReportAt < 1800) return;
+    lastSoloReportAt = now;
+    try {
+      const payload = await fetchJson('/api/solo/playback', {
+        method: 'POST',
+        body: JSON.stringify({
+          mediaTimeMs: Math.max(0, Math.round((Number(video.currentTime) || 0) * 1000)),
+          playbackState: video.paused ? 'paused' : 'playing',
+          seeked: false,
+          client: 'screen',
+          stateVersion: appliedSoloStateVersion
+        })
+      });
+      if (payload?.accepted && payload.solo) {
+        appliedSoloStateVersion = payload.solo.stateVersion;
+        if (soloState) soloState = { ...soloState, ...payload.solo };
+      }
+    } catch { /* the next phone poll will reconcile */ }
+  }
+
+  async function startSolo(item) {
+    if (!item || soloStartBusy) return;
+    soloStartBusy = true;
+    soloPlayButton.disabled = true;
+    try {
+      const payload = await fetchJson('/api/solo/start', {
+        method: 'POST',
+        body: JSON.stringify({ mediaId: item.id, playbackState: 'playing' })
+      });
+      soloState = payload.solo;
+      await enterSoloMedia(payload.solo);
+      applySoloState(payload.solo);
+    } catch (error) {
+      setStatus('开始单人放映失败：' + (error?.message || String(error)), true);
+    } finally {
+      soloStartBusy = false;
+      soloPlayButton.disabled = false;
     }
   }
 
@@ -399,6 +485,9 @@
     }
     media = item;
     soloMode = false;
+    soloState = null;
+    appliedSoloSeekVersion = null;
+    appliedSoloStateVersion = null;
     soloExitButton.hidden = true;
     video.controls = false;
     titleEl.textContent = item.title || room.mediaTitle || '';
@@ -523,11 +612,20 @@
     try {
       const payload = await fetchJson('/api/rooms');
       const room = payload.activeRoom || (payload.rooms || []).find((entry) => entry.status === 'active') || null;
+      const nextSolo = payload.solo || null;
       if (!room) {
-        if (soloMode) return;
-        if (activeRoom || media) {
-          activeRoom = null;
-          loadedRoomId = null;
+        activeRoom = null;
+        loadedRoomId = null;
+        if (nextSolo) {
+          if (!soloMode || media?.id !== nextSolo.mediaId) {
+            resetOverlayLayers();
+            await enterSoloMedia(nextSolo);
+          }
+          if (soloMode && media?.id === nextSolo.mediaId) applySoloState(nextSolo);
+          return;
+        }
+        if (soloMode) clearSoloLocal({ showIdle: false });
+        if (media || audioTracks.length) {
           media = null;
           resetOverlayLayers();
           video.pause();
@@ -536,17 +634,23 @@
           video.controls = false;
           audioTracks = [];
           audioSelect.replaceChildren();
+          audioSelect.hidden = true;
           soloExitButton.hidden = true;
-          titleEl.textContent = '等待房间…';
+          titleEl.textContent = '等待配对或开房…';
           idleOverlay.hidden = false;
           startOverlay.hidden = true;
-          audioSelect.hidden = true;
           setStatus('');
+        } else if (idleOverlay.hidden) {
+          idleOverlay.hidden = false;
+          titleEl.textContent = '等待配对或开房…';
         }
         void ensureSoloFilms();
         return;
       }
-      if (soloMode) stopSolo({ showIdle: false });
+      if (soloMode) clearSoloLocal({ showIdle: false });
+      soloState = null;
+      appliedSoloSeekVersion = null;
+      appliedSoloStateVersion = null;
       const previousMediaId = media?.id || null;
       const roomChanged = room.id !== loadedRoomId || room.mediaId !== previousMediaId;
       activeRoom = room;
@@ -573,17 +677,20 @@
       applyingSeek = true;
       applyPendingSeek();
     }
-    if (activeRoom?.playbackState === 'playing') {
+    const wantPlaying = activeRoom ? activeRoom.playbackState === 'playing' : soloState?.playbackState === 'playing';
+    if (wantPlaying) {
       video.play().then(() => { startOverlay.hidden = true; }).catch(() => { startOverlay.hidden = false; });
     }
   });
   video.addEventListener('seeked', () => {
     applyingSeek = false;
     pendingSeekMs = null;
-    if (activeRoom?.playbackState === 'playing' && video.paused) {
+    const wantPlaying = activeRoom ? activeRoom.playbackState === 'playing' : soloState?.playbackState === 'playing';
+    if (wantPlaying && video.paused) {
       video.play().then(() => { startOverlay.hidden = true; }).catch(() => { startOverlay.hidden = false; });
     }
     if (isLocalHost) void captureLocalFrame();
+    if (soloMode) void reportSoloPlayback({ force: true });
   });
   video.addEventListener('error', () => {
     if (!media) return;
@@ -597,13 +704,22 @@
     startOverlay.hidden = true;
     video.play().catch(() => { startOverlay.hidden = false; });
   });
-  video.addEventListener('play', () => showControlsBriefly());
+  video.addEventListener('play', () => {
+    showControlsBriefly();
+    if (soloMode) void reportSoloPlayback({ force: true });
+  });
+  video.addEventListener('pause', () => {
+    if (soloMode) void reportSoloPlayback({ force: true });
+  });
   soloPlayButton.addEventListener('click', () => {
     const item = soloFilms.find((entry) => entry.id === soloFilmSelect.value);
     if (!item) return;
-    startSolo(item);
+    void startSolo(item);
   });
-  soloExitButton.addEventListener('click', () => stopSolo({ showIdle: true }));
+  soloExitButton.addEventListener('click', async () => {
+    try { await fetchJson('/api/solo/stop', { method: 'POST', body: '{}' }); } catch { /* local reset below */ }
+    clearSoloLocal({ showIdle: true });
+  });
   fullscreenButton.addEventListener('click', async () => {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
@@ -614,6 +730,7 @@
 
   setInterval(() => { if (media) renderSubtitles(); }, 200);
   setInterval(() => { void reportPlayback(); }, 2000);
+  setInterval(() => { if (soloMode) void reportSoloPlayback(); }, 2000);
   setInterval(() => { if (!pollBusy) void poll(); }, 900);
   void poll();
 })();
