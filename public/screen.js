@@ -475,6 +475,9 @@
     if (!media) return;
     setStatus('视频加载失败，请检查片源或稍后重试。', true);
   });
+  video.addEventListener('timeupdate', () => {
+    if (isLocalHost && activeRoom && media && !video.paused) void captureLocalFrame();
+  });
 
   startOverlay.addEventListener('click', () => {
     startOverlay.hidden = true;

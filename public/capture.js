@@ -33,8 +33,11 @@
       : `${minutes}:${String(seconds).padStart(2, '0')}`;
   }
 
-  async function fetchJson(path) {
-    const response = await fetch(path, { headers: { accept: 'application/json' } });
+  async function fetchJson(path, options = {}) {
+    const response = await fetch(path, {
+      ...options,
+      headers: { accept: 'application/json', ...(options.body ? { 'content-type': 'application/json' } : {}), ...(options.headers || {}) }
+    });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
     return payload;
@@ -88,8 +91,8 @@
           video.pause();
           roomInfoEl.textContent = '—';
           syncInfoEl.textContent = '—';
-          setStatus('当前没有活动房间，等待 iPad 开房…');
         }
+        setStatus('未连接：当前没有活动房间。单独看片不会触发陪看截图，请先在影院或手机遥控端开房。');
         return;
       }
       if (state.roomId !== room.id) {
@@ -144,6 +147,13 @@
     }
   }
 
+  let lastAutoCaptureAt = 0;
+  function maybeAutoCapture() {
+    if (Date.now() - lastAutoCaptureAt < 7500) return;
+    lastAutoCaptureAt = Date.now();
+    void captureFrame();
+  }
+
   video.addEventListener('loadedmetadata', () => { setStatus('视频已就绪。'); });
   video.addEventListener('error', () => {
     const code = video.error?.code || 'unknown';
@@ -152,11 +162,15 @@
   video.addEventListener('seeked', () => {
     if (state.roomId) setTimeout(() => void captureFrame(), 250);
   });
+  // 后台标签页的定时器可能被浏览器降频；播放时用 timeupdate 兜底保持约 8 秒一次的截图。
+  video.addEventListener('timeupdate', () => {
+    if (state.roomId && state.playing && !video.paused) maybeAutoCapture();
+  });
   document.addEventListener('click', () => {
     if (state.playing && video.paused) video.play().catch(() => {});
   });
 
   setInterval(() => void poll(), 1000);
-  setInterval(() => void captureFrame(), 8000);
+  setInterval(() => void maybeAutoCapture(), 8000);
   void poll();
 })();
