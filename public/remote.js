@@ -13,6 +13,7 @@
   const backButton = document.getElementById('backButton');
   const playButton = document.getElementById('playButton');
   const forwardButton = document.getElementById('forwardButton');
+  const screenFullscreenButton = document.getElementById('screenFullscreenButton');
   const endRoomButton = document.getElementById('endRoomButton');
   const bringWangButton = document.getElementById('bringWangButton');
   const interactionRow = document.getElementById('interactionRow');
@@ -67,6 +68,9 @@
   let interactionsEnabled = false;
   let lastInteractionsCheck = 0;
   let lastMessagesRenderKey = '';
+  let screenState = { fullscreen: false, command: null };
+  let fullscreenPending = null;
+  let fullscreenPendingAt = 0;
 
   function setStatus(text, error = false) {
     statusEl.textContent = text || '';
@@ -231,6 +235,23 @@
     openRoomButton.textContent = actionBusy ? '正在开房…' : '开房（把望拉进来）';
   }
 
+  function syncScreenState(screen) {
+    screenState = {
+      fullscreen: screen?.fullscreen === true,
+      command: screen?.command || null
+    };
+    if (fullscreenPending) {
+      const settled = fullscreenPending === 'enter' ? screenState.fullscreen : !screenState.fullscreen;
+      if (settled) {
+        fullscreenPending = null;
+        setStatus('');
+      } else if (Date.now() - fullscreenPendingAt > 5000) {
+        fullscreenPending = null;
+        setStatus('大屏没有响应全屏切换；如果浏览器限制自动全屏，请在大屏页面点一下「全屏」。', true);
+      }
+    }
+  }
+
   function renderControls() {
     const inRoom = Boolean(activeRoom);
     const paired = Boolean(!inRoom && solo);
@@ -267,6 +288,10 @@
     endRoomButton.disabled = actionBusy;
     endRoomButton.textContent = inRoom ? '结束房间' : '结束配对放映';
     endRoomButton.setAttribute('aria-label', inRoom ? '结束房间' : '结束配对放映');
+    screenFullscreenButton.disabled = actionBusy || fullscreenPending !== null;
+    screenFullscreenButton.textContent = fullscreenPending === 'enter' ? '正在进入大屏全屏…'
+      : fullscreenPending === 'exit' ? '正在退出大屏全屏…'
+      : screenState.fullscreen ? '退出大屏全屏' : '大屏全屏';
     bringWangButton.disabled = actionBusy;
     pairButton.disabled = actionBusy;
     openRoomButton.disabled = actionBusy;
@@ -425,6 +450,7 @@
     pollBusy = true;
     try {
       const payload = await fetchJson('/api/rooms');
+      syncScreenState(payload.screen);
       const room = payload.activeRoom || (payload.rooms || []).find((entry) => entry.status === 'active') || null;
       const nextSolo = payload.solo || null;
       await refreshInteractionSettings();
@@ -706,6 +732,27 @@
       setStatus((endingRoom ? '结束房间失败：' : '结束配对放映失败：') + (error?.message || String(error)), true);
     } finally {
       actionBusy = false;
+      renderControls();
+    }
+  });
+
+  screenFullscreenButton.addEventListener('click', async () => {
+    if (actionBusy || fullscreenPending) return;
+    const action = screenState.fullscreen ? 'exit' : 'enter';
+    fullscreenPending = action;
+    fullscreenPendingAt = Date.now();
+    setStatus('');
+    renderControls();
+    try {
+      const payload = await fetchJson('/api/screen/fullscreen', {
+        method: 'POST',
+        body: JSON.stringify({ action })
+      });
+      if (payload?.screen) syncScreenState(payload.screen);
+    } catch (error) {
+      fullscreenPending = null;
+      setStatus('全屏控制失败：' + (error?.message || String(error)), true);
+    } finally {
       renderControls();
     }
   });

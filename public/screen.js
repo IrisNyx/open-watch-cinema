@@ -46,6 +46,7 @@
   let captureBusy = false;
   let laneIndex = 0;
   let controlsHideTimer = null;
+  let appliedFullscreenCommandId = null;
   let soloMode = false;
   let soloState = null;
   let appliedSoloSeekVersion = null;
@@ -606,11 +607,44 @@
     }
   }
 
+  async function reportFullscreenState() {
+    try {
+      await fetchJson('/api/screen/fullscreen-state', {
+        method: 'POST',
+        body: JSON.stringify({ fullscreen: Boolean(document.fullscreenElement) })
+      });
+    } catch { /* the phone will keep the last known state */ }
+  }
+
+  async function applyFullscreenCommand(action) {
+    try {
+      if (action === 'exit') {
+        if (document.fullscreenElement) await document.exitFullscreen();
+      } else if (action === 'enter') {
+        if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+      }
+      setStatus('');
+    } catch {
+      if (action === 'enter') {
+        setStatus('浏览器阻止了远程全屏，请在大屏页面点一下右上角的「全屏」。', true);
+        showControlsBriefly();
+      }
+    }
+  }
+
+  function handleScreenCommand(screen) {
+    const command = screen?.command;
+    if (!command || command.id === appliedFullscreenCommandId) return;
+    appliedFullscreenCommandId = command.id;
+    void applyFullscreenCommand(command.action);
+  }
+
   async function poll() {
     if (pollBusy) return;
     pollBusy = true;
     try {
       const payload = await fetchJson('/api/rooms');
+      handleScreenCommand(payload.screen);
       const room = payload.activeRoom || (payload.rooms || []).find((entry) => entry.status === 'active') || null;
       const nextSolo = payload.solo || null;
       if (!room) {
@@ -723,10 +757,13 @@
   fullscreenButton.addEventListener('click', async () => {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
-      else await document.documentElement.requestFullscreen();
+      else if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen();
+      else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
     } catch { /* iPad Safari may not allow element fullscreen */ }
     fullscreenButton.blur();
   });
+  document.addEventListener('fullscreenchange', () => { void reportFullscreenState(); });
+  void reportFullscreenState();
 
   setInterval(() => { if (media) renderSubtitles(); }, 200);
   setInterval(() => { void reportPlayback(); }, 2000);

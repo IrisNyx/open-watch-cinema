@@ -393,6 +393,9 @@ const cleanup = createCleanupCoordinator({
 let shelf = { folders: [], retainedFilms: [], issues: [], notices: [] };
 // One-person paired playback between the big screen and the phone remote; no room/companion record.
 let soloPlayback = null;
+let screenFullscreenCommand = null;
+let screenFullscreenState = false;
+let screenFullscreenSequence = 0;
 let lastCatalog = null;
 let lastSubtitleTracks = null;
 let scanInProgress = null;
@@ -2369,8 +2372,30 @@ if (request.method === 'GET' && pathname === '/api/rooms') {
   sendJson(response, 200, {
     activeRoom: publicSession(getActiveSession(database)),
     solo: publicSoloPlayback(),
+    screen: { fullscreen: screenFullscreenState, command: screenFullscreenCommand },
     rooms: listSessions(database).map(publicSession)
   });
+  return true;
+}
+
+if (request.method === 'POST' && pathname === '/api/screen/fullscreen') {
+  if (!viewerRequest(request)) { sendJson(response, 403, { error: '请先登录远程影院。' }); return true; }
+  const body = await readJsonBody(request);
+  const action = body?.action === 'exit' ? 'exit' : body?.action === 'enter' ? 'enter' : null;
+  if (!action) { sendJson(response, 400, { error: '全屏指令无效。' }); return true; }
+  screenFullscreenCommand = { id: ++screenFullscreenSequence, action, at: new Date().toISOString() };
+  sendJson(response, 200, {
+    command: screenFullscreenCommand,
+    screen: { fullscreen: screenFullscreenState, command: screenFullscreenCommand }
+  });
+  return true;
+}
+
+if (request.method === 'POST' && pathname === '/api/screen/fullscreen-state') {
+  if (!viewerRequest(request)) { sendJson(response, 403, { error: '请先登录远程影院。' }); return true; }
+  const body = await readJsonBody(request);
+  screenFullscreenState = body?.fullscreen === true;
+  sendJson(response, 200, { ok: true, fullscreen: screenFullscreenState });
   return true;
 }
 

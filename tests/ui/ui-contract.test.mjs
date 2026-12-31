@@ -593,6 +593,13 @@ test('paired solo playback has its own shareable state, while opening a room cle
   assert.match(remoteHtml, /id="settingsViewerName"/);
   assert.match(remoteHtml, /id="settingsInteractions"/);
   assert.match(remoteHtml, /id="settingsThemeSelect"/);
+  assert.match(remoteHtml, /id="screenFullscreenButton"/);
+  assert.match(remoteJs, /\/api\/screen\/fullscreen/);
+  assert.match(remoteJs, /syncScreenState/);
+  assert.match(screenJs, /\/api\/screen\/fullscreen-state/);
+  assert.match(screenJs, /requestFullscreen/);
+  assert.match(server, /pathname === '\/api\/screen\/fullscreen'/);
+  assert.match(remoteHtml, /top: max\(12px, env\(safe-area-inset-top\)\)/);
   assert.match(remoteJs, /function updateStartButtons/);
   assert.match(remoteJs, /async function openLibrarySheet/);
   assert.match(remoteJs, /async function openSettingsSheet/);
