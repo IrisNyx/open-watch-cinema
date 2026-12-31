@@ -117,6 +117,8 @@
     if (!active) {
       roomTitleEl.textContent = '等待房间…';
       playButton.textContent = '播放';
+      openRoomButton.disabled = actionBusy;
+      openRoomButton.textContent = actionBusy ? '正在开房…' : '开房放映';
       return;
     }
     roomTitleEl.textContent = `${media?.title || activeRoom.mediaTitle || '当前影片'} · 房间 ${activeRoom.id.slice(0, 8)}`;
@@ -249,6 +251,11 @@
       renderControls();
     } catch (error) {
       setStatus('连接影院失败：' + (error?.message || String(error)), true);
+      if (!activeRoom) {
+        idlePanel.hidden = false;
+        controlPanel.hidden = true;
+        remoteMain.classList.add('chatHidden');
+      }
     } finally {
       pollBusy = false;
     }

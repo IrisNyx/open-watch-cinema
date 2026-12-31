@@ -74,8 +74,8 @@
     <p id="status" role="status" aria-live="polite"></p>
   </header>
   <main id="remoteMain">
-    <section id="idlePanel" class="panel" hidden>
-      <p>当前没有活动房间。选择一部影片并开房，大屏端会自动开始播放。</p>
+    <section id="idlePanel" class="panel">
+      <p>当前没有活动房间。选择一部影片并开房，大屏端会自动开始播放；一个人看也可以直接开房，用手机控制播放、拖动和弹幕。</p>
       <select id="filmSelect" aria-label="选择影片"></select>
       <button type="button" id="openRoomButton">开房放映</button>
     </section>
@@ -102,6 +102,6 @@
       <button type="submit" id="sendButton">发送</button>
     </form>
   </main>
-  <script src="/remote.js"></script>
+  <script src="/remote.js?v=20270101-2"></script>
 </body>
 </html>

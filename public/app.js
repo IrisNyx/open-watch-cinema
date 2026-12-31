@@ -1,17 +1,17 @@
-import { installThemes } from './theme-manager.js';
-import { createCleanupDialog } from './cleanup-dialog.js';
-import { createLibraryShelf } from './library-shelf.js';
-import { createFilmSubtitleSettings, createSubtitlePreferences, subtitleJobSummary } from './film-subtitle-settings.js';
-import { createAiActivity } from './ai-activity.js';
-import { createAiProfileSettings } from './ai-profile-settings.js';
-import { createAiConnectSettings, createChatScreeningSettings, createMcpResumeDialog, createMcpResumePromptSettings, createWatchBridgeSettings, readEnabledViewingMode } from './ai-connect-settings.js';
-import { createCompanionSettings } from './companion-settings.js';
-import { createQuickMessageSettings } from './quick-message-settings.js';
-import { createCodexScreeningSettings } from './codex-screening-settings.js';
-import { createNotebook } from './notebook.js';
-import { createPlaybackSync } from './playback-sync.js';
-import { createPlaybackSkip, playbackSkipRanges } from './playback-skip.js';
-import { createSkipSettingsEditor, shouldRemindBeforePreparation } from './skip-settings.js';
+import { installThemes } from './theme-manager.js?v=20270101-2';
+import { createCleanupDialog } from './cleanup-dialog.js?v=20270101-2';
+import { createLibraryShelf } from './library-shelf.js?v=20270101-2';
+import { createFilmSubtitleSettings, createSubtitlePreferences, subtitleJobSummary } from './film-subtitle-settings.js?v=20270101-2';
+import { createAiActivity } from './ai-activity.js?v=20270101-2';
+import { createAiProfileSettings } from './ai-profile-settings.js?v=20270101-2';
+import { createAiConnectSettings, createChatScreeningSettings, createMcpResumeDialog, createMcpResumePromptSettings, createWatchBridgeSettings, readEnabledViewingMode } from './ai-connect-settings.js?v=20270101-2';
+import { createCompanionSettings } from './companion-settings.js?v=20270101-2';
+import { createQuickMessageSettings } from './quick-message-settings.js?v=20270101-2';
+import { createCodexScreeningSettings } from './codex-screening-settings.js?v=20270101-2';
+import { createNotebook } from './notebook.js?v=20270101-2';
+import { createPlaybackSync } from './playback-sync.js?v=20270101-2';
+import { createPlaybackSkip, playbackSkipRanges } from './playback-skip.js?v=20270101-2';
+import { createSkipSettingsEditor, shouldRemindBeforePreparation } from './skip-settings.js?v=20270101-2';
 
 const SUBTITLE_TIMESTAMP_PATTERN = /^(?:(\d{1,}):)?(\d{2}):(\d{2})\.(\d{3})$/;
 

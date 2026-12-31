@@ -1315,7 +1315,7 @@ async function serveStatic(pathname, response) {
   response.writeHead(200, {
     'content-type': contentType,
     'content-length': content.byteLength,
-    'cache-control': 'no-cache'
+    'cache-control': 'no-store'
   });
   response.end(content);
   return true;

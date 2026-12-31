@@ -541,3 +541,22 @@ test('multi-device links work from public pages, settings tabs scroll sideways, 
   assert.match(screenJs, /if \(soloMode\) stopSolo\(\{ showIdle: false \}\);/);
   assert.match(screenJs, /soloExitButton\.addEventListener\('click'/);
 });
+
+
+test('main static assets are versioned and uncached, while phone remote can open a room alone', async () => {
+  const [html, app, remoteHtml, remoteJs, server] = await Promise.all([
+    read('public/index.html'),
+    read('public/app.js'),
+    read('public/remote.html'),
+    read('public/remote.js'),
+    read('server.mjs')
+  ]);
+  assert.match(html, /src="\/app\.js\?v=[^"]+"/);
+  assert.match(html, /href="\/styles\.css\?v=[^"]+"/);
+  assert.match(app, /from '\.\/theme-manager\.js\?v=[^']+'/);
+  assert.match(server, /'cache-control': 'no-store'/);
+  assert.match(remoteHtml, /<section id="idlePanel" class="panel">/);
+  assert.match(remoteHtml, /一个人看也可以直接开房/);
+  assert.match(remoteJs, /openRoomButton\.textContent = actionBusy \? '正在开房…' : '开房放映'/);
+  assert.match(remoteJs, /fetchJson\('\/api\/rooms\/open'/);
+});
