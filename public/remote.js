@@ -20,8 +20,9 @@
   const interactionButtons = Array.from(document.querySelectorAll('[data-interaction]'));
   const historyBar = document.getElementById('historyBar');
   const historySelect = document.getElementById('historySelect');
-  const messagesEl = document.getElementById('messages');
+  const messagesEl = document.getElementById('messageList');
   const composer = document.getElementById('composer');
+  const composerBar = document.getElementById('composerBar');
   const messageInput = document.getElementById('messageInput');
   const sendButton = document.getElementById('sendButton');
   const libraryButton = document.getElementById('libraryButton');
@@ -29,6 +30,8 @@
   const libraryDialog = document.getElementById('libraryDialog');
   const libraryNotice = document.getElementById('libraryNotice');
   const libraryList = document.getElementById('libraryList');
+  const librarySearch = document.getElementById('librarySearch');
+  const libraryCount = document.getElementById('libraryCount');
   const librarySelected = document.getElementById('librarySelected');
   const libraryPairButton = document.getElementById('libraryPairButton');
   const libraryRoomButton = document.getElementById('libraryRoomButton');
@@ -45,6 +48,28 @@
     cola: { icon: '🥤', label: '递来一杯冰可乐' },
     cheers: { icon: '🥂', label: '轻轻碰杯，一起看下去' }
   };
+
+  const PLAYBACK_ICONS = {
+    play: 'M6 4Q6 2 8 3L21 11Q22 12 21 13L8 21Q6 22 6 20Z',
+    pause: 'M6 4h3v16H6zM15 4h3v16h-3z',
+    back: 'M8 2 3 6l5 4M3 6h10a8 8 0 1 1-7 12',
+    next: 'M16 2l5 4-5 4m5-4H11a8 8 0 1 0 7 12'
+  };
+
+  function setPlaybackIcon(button, icon, label) {
+    if (button.dataset.icon === icon) return;
+    button.dataset.icon = icon;
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linejoin="round" stroke-linecap="round"><path d="${PLAYBACK_ICONS[icon]}"/></svg>`;
+  }
+
+  function formatClock(ms) {
+    const seconds = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    const parts = [Math.floor(seconds / 60) % 60, seconds % 60];
+    if (seconds >= 3600) parts.unshift(Math.floor(seconds / 3600));
+    return parts.map((part) => String(part).padStart(2, '0')).join(':');
+  }
 
   let activeRoom = null;
   let solo = null;
@@ -128,31 +153,63 @@
     const nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 140;
     messagesEl.replaceChildren();
     if (!list.length) {
-      const empty = document.createElement('p');
-      empty.className = 'empty';
-      if (inRoom) empty.textContent = '还没有聊天，发一条弹幕吧。';
-      else if (historyRoomId) empty.textContent = '这次往期放映没有留下消息。';
-      else if (pastRooms.length) empty.textContent = '目前你一个人在看。选择上方往期放映查看以前的消息记录。';
-      else empty.textContent = '目前你一个人在看。还没有往期消息记录。';
+      const empty = document.createElement('div');
+      empty.className = 'sidebar-empty';
+      const symbol = document.createElement('div');
+      symbol.className = 'sidebar-history-symbol';
+      symbol.setAttribute('aria-hidden', 'true');
+      symbol.textContent = '◷';
+      const title = document.createElement('p');
+      title.className = 'sidebar-empty-title';
+      const desc = document.createElement('p');
+      desc.className = 'sidebar-empty-desc';
+      if (inRoom) {
+        title.textContent = '房间已开启，说第一句话吧。';
+        desc.textContent = '把这一帧的心声，留在银幕旁。';
+      } else if (historyRoomId && historyLoadedRoomId === historyRoomId) {
+        title.textContent = '这场放映没有留下消息。';
+        desc.textContent = '可以换一场往期放映看看。';
+      } else if (pastRooms.length) {
+        title.textContent = '目前你一个人在看';
+        desc.textContent = '选择上方往期放映查看以前的消息记录。';
+      } else {
+        title.textContent = '目前你一个人在看';
+        desc.textContent = '还没有往期消息记录。';
+      }
+      empty.append(symbol, title, desc);
       messagesEl.append(empty);
     } else {
       for (const message of list) {
-        const node = document.createElement('div');
-        node.className = 'msg ' + (message.senderKind === 'ai' ? 'from-ai' : 'from-me');
-        const who = document.createElement('span');
-        who.className = 'who';
-        who.textContent = message.senderName || (message.senderKind === 'ai' ? '望' : '夜鸢');
-        const body = document.createElement('div');
-        if (message.interaction && INTERACTIONS[message.interaction]) {
-          body.textContent = `${INTERACTIONS[message.interaction].icon} ${message.content || INTERACTIONS[message.interaction].label}`;
+        const kind = message.senderKind === 'ai' ? 'ai' : 'user';
+        const interaction = message.interaction && INTERACTIONS[message.interaction] ? INTERACTIONS[message.interaction] : null;
+        const item = document.createElement('article');
+        item.className = `message-item sender-${kind}`;
+        if (interaction) item.classList.add('interaction-card');
+        const header = document.createElement('div');
+        const sender = document.createElement('strong');
+        sender.textContent = message.senderName || (kind === 'ai' ? '望' : '夜鸢');
+        const time = document.createElement('button');
+        time.type = 'button';
+        time.textContent = formatTime(message.mediaTimeMs);
+        time.title = '跳到这段影片';
+        time.addEventListener('click', () => {
+          if (currentPlayback()) void seekTo(Number(message.mediaTimeMs) || 0);
+        });
+        if (interaction) {
+          const action = document.createElement('span');
+          action.textContent = message.content || interaction.label;
+          const icon = document.createElement('span');
+          icon.textContent = interaction.icon;
+          icon.setAttribute('aria-hidden', 'true');
+          header.append(sender, action, icon, time);
+          item.append(header);
         } else {
-          body.textContent = message.content || '';
+          header.append(sender, time);
+          const content = document.createElement('p');
+          content.textContent = message.content || '';
+          item.append(header, content);
         }
-        const meta = document.createElement('span');
-        meta.className = 'meta';
-        meta.textContent = formatTime(message.mediaTimeMs);
-        node.append(who, body, meta);
-        messagesEl.append(node);
+        messagesEl.append(item);
       }
     }
     if (scroll || nearBottom) messagesEl.scrollTop = messagesEl.scrollHeight;
@@ -259,12 +316,12 @@
     idlePanel.hidden = controlling;
     controlPanel.hidden = !controlling;
     interactionRow.hidden = !inRoom;
-    composer.hidden = !inRoom;
+    composerBar.hidden = !inRoom;
     historyBar.hidden = inRoom;
     bringWangButton.hidden = !paired;
     if (!controlling) {
       roomTitleEl.textContent = '目前你一个人在看';
-      playButton.textContent = '播放';
+      setPlaybackIcon(playButton, 'play', '播放');
       updateStartButtons();
       sendButton.disabled = true;
       endRoomButton.disabled = true;
@@ -275,23 +332,24 @@
       ? `${media?.title || activeRoom.mediaTitle || '当前影片'} · 房间 ${activeRoom.id.slice(0, 8)}`
       : `${media?.title || solo.mediaTitle || '当前影片'} · 目前你一个人在看`;
     const playing = playback.playbackState === 'playing';
-    playButton.textContent = playing ? '暂停' : '播放';
-    playButton.setAttribute('aria-label', playing ? '暂停' : '播放');
+    setPlaybackIcon(playButton, playing ? 'pause' : 'play', playing ? '暂停' : '播放');
     const position = estimatePosition();
-    currentTimeEl.textContent = formatTime(position);
-    totalTimeEl.textContent = durationMs > 0 ? formatTime(durationMs) : '--:--';
+    currentTimeEl.textContent = formatClock(position);
+    totalTimeEl.textContent = durationMs > 0 ? formatClock(durationMs) : '--:--';
+    const progressMax = Math.max(1, durationMs || 1);
     progressRange.disabled = !(durationMs > 0) || actionBusy;
-    progressRange.max = String(Math.max(1, durationMs || 1));
-    if (!dragging) progressRange.value = String(Math.min(Math.round(position), durationMs || position || 1));
+    progressRange.max = String(progressMax);
+    if (!dragging) progressRange.value = String(Math.min(Math.round(position), progressMax));
+    progressRange.style.setProperty('--level', (durationMs > 0 ? Math.min(100, Math.max(0, position / durationMs * 100)) : 0) + '%');
     for (const button of interactionButtons) button.disabled = !interactionsEnabled || actionBusy;
     sendButton.disabled = actionBusy;
     endRoomButton.disabled = actionBusy;
     endRoomButton.textContent = inRoom ? '结束房间' : '结束配对放映';
     endRoomButton.setAttribute('aria-label', inRoom ? '结束房间' : '结束配对放映');
     screenFullscreenButton.disabled = actionBusy || fullscreenPending !== null;
-    screenFullscreenButton.textContent = fullscreenPending === 'enter' ? '正在进入大屏全屏…'
-      : fullscreenPending === 'exit' ? '正在退出大屏全屏…'
-      : screenState.fullscreen ? '退出大屏全屏' : '大屏全屏';
+    screenFullscreenButton.textContent = fullscreenPending === 'enter' ? '正在全屏…'
+      : fullscreenPending === 'exit' ? '正在退出全屏…'
+      : screenState.fullscreen ? '退出全屏' : '全屏';
     bringWangButton.disabled = actionBusy;
     pairButton.disabled = actionBusy;
     openRoomButton.disabled = actionBusy;
@@ -315,65 +373,87 @@
     }
   }
 
+  function setLibraryNotice(text, error = false) {
+    libraryNotice.textContent = text || '';
+    libraryNotice.classList.toggle('error', Boolean(error));
+  }
+
   function renderLibrarySheet() {
+    const query = String(librarySearch.value || '').trim().toLowerCase();
+    const visible = films.filter((item) => !query || String(item.title || item.id || '').toLowerCase().includes(query));
     const selectedId = filmSelect.value;
     const activeMediaId = activeRoom?.mediaId || solo?.mediaId || null;
+    libraryCount.textContent = `${visible.length} 部影片`;
     libraryList.replaceChildren();
-    if (!films.length) {
-      const empty = document.createElement('p');
-      empty.className = 'sheet-hint';
-      empty.textContent = '片库暂无可用影片。';
+    if (!visible.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-state';
+      const strong = document.createElement('strong');
+      strong.textContent = films.length ? '没有找到匹配的影片。' : '片库暂无可用影片。';
+      const desc = document.createElement('p');
+      desc.textContent = films.length ? '试试其他片名，或清空搜索。' : '请先在本机影院导入影片或同步夸克片源。';
+      empty.append(strong, desc);
       libraryList.append(empty);
     }
-    for (const item of films) {
-      const row = document.createElement('button');
-      row.type = 'button';
-      row.className = 'film-item' + (item.id === selectedId ? ' selected' : '') + (item.id === activeMediaId ? ' playing' : '');
-      row.setAttribute('role', 'listitem');
+    for (const item of visible) {
+      const card = document.createElement('article');
+      card.className = 'media-card' + (item.id === selectedId ? ' active' : '');
+      const header = document.createElement('div');
+      header.className = 'film-card-header';
+      const play = document.createElement('button');
+      play.type = 'button';
+      play.className = 'media-play';
       const title = document.createElement('strong');
       title.textContent = item.title || item.id;
-      if (item.id === activeMediaId) {
-        const tag = document.createElement('span');
-        tag.className = 'film-tag';
-        tag.textContent = activeRoom ? '当前房间' : '配对放映中';
-        title.append(tag);
-      } else if (item.id === selectedId) {
-        const tag = document.createElement('span');
-        tag.className = 'film-tag';
-        tag.textContent = '已选';
-        title.append(tag);
-      }
-      const meta = document.createElement('small');
+      title.title = item.title || item.id;
+      const metadata = document.createElement('span');
+      metadata.className = 'film-metadata';
+      const details = document.createElement('small');
       const parts = [];
-      if (Number(item.durationMs) > 0) parts.push(formatTime(item.durationMs));
-      parts.push(item.remote ? '在线片源' : (String(item.extension || '').replace('.', '').toUpperCase() || '本地片源'));
+      if (Number(item.durationMs) > 0) parts.push(formatClock(item.durationMs));
+      parts.push(item.remote ? '夸克在线' : (String(item.extension || '').replace('.', '').toUpperCase() || '本地片源'));
       if (Number(item.size) > 0) parts.push(`${(Number(item.size) / 1073741824).toFixed(1)} GB`);
-      meta.textContent = parts.join(' · ');
-      row.append(title, meta);
-      row.addEventListener('click', () => {
+      details.textContent = parts.join(' · ');
+      const badge = document.createElement('span');
+      badge.className = 'compatibility-badge';
+      if (item.id === activeMediaId) {
+        badge.classList.add('remote-state-badge');
+        badge.textContent = activeRoom ? '当前房间' : '配对放映中';
+      } else if (item.id === selectedId) {
+        badge.classList.add('remote-state-badge');
+        badge.textContent = '已选';
+      } else {
+        badge.classList.add(item.compatibilityStatus === 'ready' || item.remote ? 'status-ready' : 'status-prepared');
+        badge.textContent = item.compatibilityStatus === 'ready' || item.remote ? '可播放' : (item.compatibilityStatus || '待准备');
+      }
+      metadata.append(details, badge);
+      play.append(title, metadata);
+      play.addEventListener('click', () => {
         if (activeRoom) {
-          libraryNotice.textContent = '请先结束当前房间，再切换影片。';
+          setLibraryNotice('请先结束当前房间，再切换影片。', true);
           return;
         }
         filmSelect.value = item.id;
         updateStartButtons();
         renderLibrarySheet();
       });
-      libraryList.append(row);
+      header.append(play);
+      card.append(header);
+      libraryList.append(card);
     }
     const selected = films.find((item) => item.id === filmSelect.value);
     librarySelected.textContent = selected ? `已选：${selected.title || selected.id}` : '请选择一部影片';
     const disabled = !selected || Boolean(activeRoom) || actionBusy;
     libraryPairButton.disabled = disabled;
     libraryRoomButton.disabled = disabled;
-    if (activeRoom) libraryNotice.textContent = '请先结束当前房间，再切换影片。';
-    else if (solo) libraryNotice.textContent = '正在配对放映；选另一部影片后点「配对放映」即可切换。';
-    else libraryNotice.textContent = '';
+    if (activeRoom) setLibraryNotice('请先结束当前房间，再切换影片。', true);
+    else if (solo) setLibraryNotice('正在配对放映；选另一部影片后点「配对放映」即可切换。');
+    else setLibraryNotice('');
   }
 
   async function openLibrarySheet() {
     if (!libraryDialog.open) libraryDialog.showModal();
-    libraryNotice.textContent = '正在读取片库…';
+    setLibraryNotice('正在读取片库…');
     renderLibrarySheet();
     await loadFilms(true);
     if (libraryDialog.open) renderLibrarySheet();
@@ -410,7 +490,7 @@
     } catch (error) {
       filmsLoaded = false;
       setStatus('读取片库失败：' + (error?.message || String(error)), true);
-      if (libraryDialog.open) libraryNotice.textContent = '读取片库失败：' + (error?.message || String(error));
+      if (libraryDialog.open) setLibraryNotice('读取片库失败：' + (error?.message || String(error)), true);
       updateStartButtons();
     }
   }
@@ -689,11 +769,14 @@
   });
 
   playButton.addEventListener('click', () => { void togglePlay(); });
-  backButton.addEventListener('click', () => { void seekTo(estimatePosition() - 10000); });
-  forwardButton.addEventListener('click', () => { void seekTo(estimatePosition() + 10000); });
+  backButton.addEventListener('click', () => { void seekTo(estimatePosition() - 5000); });
+  forwardButton.addEventListener('click', () => { void seekTo(estimatePosition() + 5000); });
   progressRange.addEventListener('input', () => {
     dragging = true;
-    currentTimeEl.textContent = formatTime(Number(progressRange.value));
+    const value = Number(progressRange.value) || 0;
+    currentTimeEl.textContent = formatClock(value);
+    const max = Number(progressRange.max) || 1;
+    progressRange.style.setProperty('--level', Math.min(100, Math.max(0, value / max * 100)) + '%');
   });
   progressRange.addEventListener('change', () => {
     dragging = false;
@@ -839,6 +922,7 @@
   }
 
   async function openSettingsSheet() {
+    showRemoteSettingsPage('name');
     if (!settingsDialog.open) settingsDialog.showModal();
     viewerNameStatus.textContent = '正在读取…'; viewerNameStatus.classList.remove('error');
     interactionStatus.textContent = '正在读取…'; interactionStatus.classList.remove('error');
@@ -846,8 +930,21 @@
     await Promise.all([loadViewerNameSetting(), loadInteractionSetting(), loadThemeSetting()]);
   }
 
+  function showRemoteSettingsPage(page) {
+    for (const button of settingsDialog.querySelectorAll('[data-remote-settings-nav]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.remoteSettingsNav === page));
+    }
+    for (const section of settingsDialog.querySelectorAll('[data-remote-settings-page]')) {
+      section.hidden = section.dataset.remoteSettingsPage !== page;
+    }
+  }
+
   libraryButton.addEventListener('click', () => { void openLibrarySheet(); });
   settingsButton.addEventListener('click', () => { void openSettingsSheet(); });
+  librarySearch.addEventListener('input', renderLibrarySheet);
+  for (const button of settingsDialog.querySelectorAll('[data-remote-settings-nav]')) {
+    button.addEventListener('click', () => showRemoteSettingsPage(button.dataset.remoteSettingsNav));
+  }
   for (const button of document.querySelectorAll('[data-close-sheet]')) {
     button.addEventListener('click', () => button.closest('dialog')?.close());
   }
@@ -929,6 +1026,9 @@
     renderControls();
   }, 250);
   setInterval(() => { if (!pollBusy) void poll(); }, 800);
+  setPlaybackIcon(playButton, 'play', '播放');
+  setPlaybackIcon(backButton, 'back', '后退 5 秒');
+  setPlaybackIcon(forwardButton, 'next', '前进 5 秒');
   void refreshViewerName();
   void refreshInteractionSettings(true);
   renderMessages();

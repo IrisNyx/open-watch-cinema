@@ -5,222 +5,348 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#060b16">
   <title>手机遥控端 · 影院</title>
+  <link rel="stylesheet" href="/styles.css?v=20270101-2">
+  <link rel="stylesheet" href="/playback-controls.css?v=20270101-2">
   <style>
-    :root { color-scheme: dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; }
-    * { box-sizing: border-box; }
+    :root { color-scheme: dark; }
     html, body { height: 100%; margin: 0; }
-    body {
+    body.remote-page {
       display: flex;
       flex-direction: column;
       height: 100svh;
-      color: #e8f0fa;
-      background: radial-gradient(ellipse at 20% 4%, rgba(118, 174, 224, 0.14), transparent 40%), linear-gradient(180deg, #0b1322, #040812);
+      min-height: 0;
+      overflow: hidden;
+      font-family: var(--font-sans);
     }
-    header {
-      padding: max(12px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 10px max(14px, env(safe-area-inset-left));
-      border-bottom: 1px solid rgba(146, 178, 204, 0.16);
-      background: rgba(8, 14, 26, 0.82);
+    body.remote-page::before,
+    body.remote-page::after { display: none; }
+
+    .remote-header {
+      position: relative;
+      z-index: 2;
+      flex: none;
+      padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 8px max(14px, env(safe-area-inset-left));
+      border-bottom: 1px solid var(--line);
+      background: rgba(8, 14, 26, 0.86);
+      backdrop-filter: blur(12px);
     }
-    header .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    header h1 { margin: 0; font-size: 1.05rem; letter-spacing: 0.04em; }
-    header a { color: #93bfe4; font-size: 0.8rem; text-decoration: none; white-space: nowrap; }
+    .remote-header-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .remote-header h1 {
+      margin: 0;
+      color: var(--ink-strong);
+      font-family: var(--font-serif);
+      font-size: 1.18rem;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+    }
+    .remote-header .eyebrow { margin: 0 0 1px; font-size: 0.58rem; }
     .header-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-    .header-actions button { min-height: 32px; padding: 0 10px; font-size: 0.78rem; border-radius: 999px; }
-    #roomTitle { margin: 4px 0 0; color: #a9bdd2; font-size: 0.86rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #status { margin: 4px 0 0; min-height: 1.2em; color: #8fd0b2; font-size: 0.78rem; }
+    .header-actions .room-button { min-height: 34px; padding: 0.3rem 0.65rem; font-size: 0.78rem; text-decoration: none; }
+    #roomTitle { margin: 6px 0 0; color: var(--silver-muted); font-size: 0.84rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #status { margin: 3px 0 0; min-height: 1.1em; color: #8fd0b2; font-size: 0.76rem; }
     #status.error { color: #ffb7ae; }
-    main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-    .panel { padding: 12px max(14px, env(safe-area-inset-right)) 10px max(14px, env(safe-area-inset-left)); border-bottom: 1px solid rgba(146, 178, 204, 0.14); background: rgba(9, 16, 29, 0.72); }
-    .panel[hidden] { display: none; }
-    .progress-wrap { display: grid; gap: 5px; }
-    .time-row { display: flex; justify-content: space-between; color: #9fb6cc; font-size: 0.78rem; font-variant-numeric: tabular-nums; }
-    input[type="range"] { width: 100%; height: 30px; accent-color: #9cc9ee; }
-    .transport { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 6px; }
-    button, select, input[type="text"], textarea {
-      font: inherit; color: #e8f0fa; background: rgba(12, 21, 36, 0.9);
-      border: 1px solid rgba(146, 178, 204, 0.3); border-radius: 11px 4px 11px 4px;
+
+    #remoteMain {
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+      max-width: 680px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
     }
-    button { min-height: 44px; padding: 0 14px; cursor: pointer; font-weight: 600; }
-    button:disabled { opacity: 0.45; cursor: default; }
-    .transport button.play { min-width: 92px; background: linear-gradient(135deg, #aecfe6, #8fa3d6); color: #06101d; border: 0; }
-    .transport button.secondary { min-width: 64px; }
-    .screen-actions-row { display: flex; margin-top: 8px; }
-    .screen-actions-row button { flex: 1; min-height: 38px; font-size: 0.82rem; }
-    .interactions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-    .interactions button { flex: 1; min-width: 92px; font-size: 0.86rem; }
-    .end-row { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; }
-    .end-row button { color: #f0b8ae; border-color: rgba(233, 161, 150, 0.35); min-height: 36px; font-size: 0.78rem; }
-    .end-row #bringWangButton { background: linear-gradient(135deg, #aecfe6, #8fa3d6); color: #06101d; border: 0; }
-    #messages { flex: 1; min-height: 0; overflow-y: auto; padding: 12px max(14px, env(safe-area-inset-right)) 8px max(14px, env(safe-area-inset-left)); display: flex; flex-direction: column; gap: 8px; overscroll-behavior: contain; }
-    .msg { max-width: 88%; padding: 8px 10px; border-radius: 12px 5px 12px 5px; background: rgba(22, 36, 56, 0.86); border: 1px solid rgba(146, 178, 204, 0.18); line-height: 1.45; font-size: 0.9rem; overflow-wrap: anywhere; }
-    .msg.from-me { align-self: flex-end; background: rgba(42, 68, 96, 0.86); border-color: rgba(156, 204, 238, 0.28); }
-    .msg.from-ai { background: rgba(18, 28, 45, 0.86); }
-    .msg .who { display: block; margin-bottom: 2px; color: #9fb6cc; font-size: 0.72rem; }
-    .msg .meta { display: block; margin-top: 3px; color: #74879b; font-size: 0.68rem; }
-    .empty { margin: auto; color: #7f94aa; font-size: 0.86rem; text-align: center; line-height: 1.6; }
-    form.composer { padding: 8px max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); display: flex; gap: 8px; align-items: flex-end; border-top: 1px solid rgba(146, 178, 204, 0.16); background: rgba(8, 14, 26, 0.94); }
-    textarea { flex: 1; min-height: 44px; max-height: 120px; resize: none; padding: 10px 12px; font-size: 16px; }
-    form.composer button { min-width: 70px; background: linear-gradient(135deg, #aecfe6, #8fa3d6); color: #06101d; border: 0; }
-    #idlePanel { padding: 18px max(14px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-left)); display: grid; gap: 10px; }
-    #idlePanel[hidden] { display: none; }
-    #idlePanel p { margin: 0; color: #9fb6cc; font-size: 0.88rem; line-height: 1.55; }
-    #idlePanel select { width: 100%; min-height: 44px; padding: 0 10px; font-size: 16px; }
-    #idlePanel .start-actions { display: grid; gap: 8px; }
-    #idlePanel button { width: 100%; }
-    #idlePanel #pairButton { background: linear-gradient(135deg, #aecfe6, #8fa3d6); color: #06101d; border: 0; }
-    #idlePanel #openRoomButton { background: rgba(12, 21, 36, 0.9); color: #e8f0fa; border: 1px solid rgba(146, 178, 204, 0.3); }
-    #historyBar { display: flex; align-items: center; gap: 8px; padding: 8px max(14px, env(safe-area-inset-right)) 8px max(14px, env(safe-area-inset-left)); border-bottom: 1px solid rgba(146, 178, 204, 0.12); background: rgba(8, 14, 26, 0.56); color: #9fb6cc; font-size: 0.78rem; }
-    #historyBar .alone-note { flex: none; color: #b9d2e6; }
-    #historyBar label { flex: none; }
-    #historyBar select { flex: 1; min-width: 0; min-height: 34px; padding: 0 8px; font-size: 0.82rem; }
-    dialog.remote-sheet {
-      position: fixed; top: max(12px, env(safe-area-inset-top)); left: 0; right: 0; bottom: auto;
-      width: min(calc(100% - 20px), 560px); max-width: 560px;
+    .remote-panel {
+      flex: none;
+      display: grid;
+      gap: 10px;
+      padding: 12px max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left));
+      border-bottom: 1px solid var(--line);
+      background: rgba(9, 16, 29, 0.72);
+    }
+    .remote-panel .settings-card { margin: 0; padding: 14px; }
+    .remote-panel .settings-card h3 { font-family: var(--font-serif); font-size: 1.08rem; }
+    .remote-panel select,
+    .remote-history-bar select {
+      width: 100%;
+      min-height: 42px;
+      padding: 0 0.7rem;
+      border: 1px solid rgba(154, 186, 214, 0.28);
+      border-radius: var(--radius-control);
+      background: rgba(9, 15, 24, 0.82);
+      color: #d3dee8;
+      font: inherit;
+      font-size: 16px;
+    }
+    .remote-start-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .remote-start-actions .room-button { min-height: 44px; padding: 0.4rem 0.6rem; font-size: 0.84rem; white-space: normal; }
+
+    /* Reuse the cinema's original playback bar styling in place, instead of overlaying a video. */
+    .remote-playback-wrap { width: 100%; }
+    #playbackControls {
+      position: relative;
+      inset: auto;
+      width: 100%;
+      margin: 0;
+      padding: 4px 12px 8px;
+      opacity: 1;
+      pointer-events: auto;
+      border-radius: var(--radius-card);
+      transition: none;
+    }
+    #playbackControls .playback-keys { gap: 6px; }
+    #playbackControls .playback-keys time,
+    #playbackControls .playback-keys i { font-size: 12px; }
+    .remote-tools-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .remote-tools-row .room-button { min-height: 40px; padding: 0.34rem 0.5rem; font-size: 0.78rem; white-space: normal; }
+    #bringWangButton:not([hidden]) ~ #endRoomButton { grid-column: 1 / -1; }
+    .remote-interactions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .remote-interactions .room-button { flex: 1 1 30%; min-height: 38px; padding: 0.34rem 0.5rem; font-size: 0.8rem; }
+
+    .remote-history-bar {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
+      border-bottom: 1px solid var(--line);
+      background: rgba(8, 14, 26, 0.56);
+    }
+    .remote-history-bar .room-state { flex: none; min-height: 26px; padding: 0.18rem 0.55rem; font-size: 0.72rem; }
+    .remote-history-bar label { flex: none; color: var(--silver-muted); font-size: 0.74rem; }
+    .remote-history-bar select { flex: 1; min-width: 0; min-height: 34px; font-size: 0.82rem; }
+
+    #messageList {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 12px max(14px, env(safe-area-inset-right)) 12px max(14px, env(safe-area-inset-left));
+      overscroll-behavior: contain;
+    }
+    #messageList .message-item:not(.interaction-card) > p {
+      border: 1px solid var(--line);
+      background: rgba(17, 28, 44, 0.86);
+    }
+    #messageList .message-item.sender-user:not(.interaction-card) > p {
+      border-color: rgba(156, 204, 238, 0.24);
+      background: rgba(42, 68, 96, 0.86);
+    }
+
+    .remote-composer-bar {
+      flex: none;
+      padding: 8px max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+      border-top: 1px solid var(--line);
+      background: rgba(8, 14, 26, 0.94);
+    }
+    .remote-composer-bar .quick-composer { width: 100%; flex: 1 1 auto; }
+    .remote-composer-bar .quick-input-shell { height: 40px; }
+    .remote-composer-bar .quick-input-shell input { font-size: 16px; }
+    .remote-composer-bar .quick-composer button[type="submit"] { min-height: 38px; }
+
+    /* Reuse the original 影院设置 dialog, pinned near the top for phone viewports. */
+    .remote-dialog {
+      position: fixed;
+      top: max(12px, env(safe-area-inset-top));
+      left: 0;
+      right: 0;
+      bottom: auto;
+      width: min(calc(100% - 20px), 680px);
+      max-width: 680px;
+      margin: 0 auto;
       max-height: calc(100vh - 24px);
       max-height: calc(100svh - max(24px, env(safe-area-inset-top) + env(safe-area-inset-bottom)));
-      margin: 0 auto; padding: 0; color: #e8f0fa; overflow: hidden;
-      background: #0b1422; border: 1px solid rgba(146, 178, 204, 0.28);
-      border-radius: 18px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
     }
-    dialog.remote-sheet[open] { display: flex; flex-direction: column; }
-    dialog.remote-sheet::backdrop { background: rgba(2, 6, 12, 0.72); backdrop-filter: blur(4px); }
-    .sheet-header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px max(14px, env(safe-area-inset-right)) 10px max(14px, env(safe-area-inset-left)); border-bottom: 1px solid rgba(146, 178, 204, 0.16); }
-    .sheet-header h2 { margin: 0; font-size: 1.05rem; letter-spacing: 0.04em; }
-    .sheet-close { min-height: 36px; padding: 0 12px; font-size: 0.8rem; }
-    .sheet-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px max(14px, env(safe-area-inset-right)) 12px max(14px, env(safe-area-inset-left)); display: grid; gap: 12px; overscroll-behavior: contain; align-content: start; }
-    .sheet-footer { flex: none; padding: 10px max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-left)) max(14px, env(safe-area-inset-left)); border-top: 1px solid rgba(146, 178, 204, 0.16); display: grid; gap: 8px; background: rgba(8, 14, 26, 0.96); }
-    .sheet-footer p { margin: 0; font-size: 0.8rem; color: #a9bdd2; }
-    .sheet-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .sheet-actions button { padding: 0 8px; min-height: 42px; font-size: 0.82rem; }
-    #libraryPairButton { background: linear-gradient(135deg, #aecfe6, #8fa3d6); color: #06101d; border: 0; }
-    .sheet-hint { margin: 0; color: #9fb6cc; font-size: 0.82rem; line-height: 1.5; }
-    .film-list { display: grid; gap: 8px; }
-    .film-item { width: 100%; min-height: 0; padding: 10px 12px; display: grid; gap: 3px; text-align: left; font-weight: 500; background: rgba(12, 21, 36, 0.9); }
-    .film-item strong { font-size: 0.92rem; font-weight: 650; color: #e8f0fa; overflow-wrap: anywhere; }
-    .film-item small { font-size: 0.74rem; color: #8fa6ba; font-weight: 400; }
-    .film-item.selected { border-color: #9cc9ee; background: rgba(42, 68, 96, 0.8); }
-    .film-item.playing { box-shadow: inset 3px 0 0 #8fd0b2; }
-    .film-tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 0.66rem; background: rgba(143, 208, 178, 0.18); color: #a7dfc6; }
-    .settings-section { display: grid; gap: 8px; padding: 12px; border: 1px solid rgba(146, 178, 204, 0.16); border-radius: 12px; background: rgba(9, 16, 29, 0.72); }
-    .settings-section h3 { margin: 0; font-size: 0.9rem; }
-    .settings-section > label { color: #a9bdd2; font-size: 0.8rem; }
-    .settings-row { display: flex; gap: 8px; }
-    .settings-row input { flex: 1; min-width: 0; min-height: 42px; padding: 0 10px; font-size: 16px; }
-    .settings-row button { min-height: 42px; }
-    .settings-toggle { display: flex; align-items: center; gap: 8px; color: #d5e2ee; font-size: 0.88rem; }
-    .settings-toggle input { width: 20px; height: 20px; accent-color: #9cc9ee; }
-    .settings-section select { width: 100%; min-height: 42px; padding: 0 10px; font-size: 16px; }
-    .sheet-status { margin: 0; min-height: 1.2em; font-size: 0.76rem; color: #8fd0b2; }
-    .sheet-status.error { color: #ffb7ae; }
-    .sheet-link { color: #93bfe4; font-size: 0.86rem; text-decoration: none; }
-    [hidden] { display: none !important; }
+    .remote-dialog .cinema-settings-header { padding: 16px 18px 10px; }
+    .remote-dialog .cinema-settings-header h2 { font-size: 1.28rem; }
+    .remote-dialog .cinema-settings-nav { padding: 0 14px 8px; }
+    .remote-dialog .cinema-settings-page { padding: 14px; gap: 12px; }
+    .remote-dialog .settings-card { padding: 14px; }
+    .remote-dialog .settings-input-row :is(input, select) { min-height: 42px; font-size: 16px; }
+    .remote-dialog .room-button { min-height: 42px; }
+    .remote-dialog .settings-actions { align-items: stretch; }
+
+    .remote-dialog .remote-library-page { display: flex; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+    .remote-library-section { max-width: none; width: 100%; margin: 0; padding: 14px 12px 10px; }
+    .remote-library-section .section-heading { flex-wrap: wrap; align-items: flex-start; gap: 8px; padding-bottom: 10px; }
+    .remote-library-section .library-title-button { pointer-events: none; }
+    .remote-library-section .library-title-button strong { font-size: 1.25rem; }
+    .remote-library-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .remote-library-tools .library-search { width: 140px; min-height: 32px; }
+    .remote-library-section .media-strip { grid-template-columns: 1fr; gap: 10px; padding: 6px 0 4px; overflow: visible; }
+    .remote-library-section .media-card { max-width: none; }
+    .remote-library-section .film-card-header { padding: 0.8rem 0.85rem 0.75rem; }
+    .remote-library-section .media-play { padding: 0; }
+    .remote-library-section .media-card.active { transform: none; }
+    .remote-library-section .compatibility-badge.remote-state-badge { border-color: rgba(143, 208, 178, 0.5); background: rgba(18, 41, 51, 0.88); color: #a7dfc6; }
+    .remote-library-footer {
+      flex: none;
+      display: grid;
+      gap: 8px;
+      padding: 10px max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+      border-top: 1px solid var(--line);
+      background: rgba(8, 14, 26, 0.96);
+    }
+    .remote-library-footer p { margin: 0; font-family: var(--font-sans); font-size: 0.8rem; font-style: normal; color: var(--silver-muted); }
+    .remote-library-footer .settings-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .remote-library-footer .room-button { min-height: 44px; padding: 0.4rem 0.5rem; font-size: 0.8rem; white-space: normal; }
   </style>
 </head>
-<body>
-  <header>
-    <div class="top">
-      <h1>影院遥控器</h1>
+<body class="remote-page">
+  <header class="remote-header">
+    <div class="remote-header-top">
+      <div>
+        <p class="eyebrow" lang="en">REMOTE CONTROL</p>
+        <h1>影院遥控器</h1>
+      </div>
       <div class="header-actions">
-        <button type="button" id="libraryButton">选片</button>
-        <button type="button" id="settingsButton">设置</button>
-        <a href="/">返回影院</a>
+        <button type="button" id="libraryButton" class="room-button">选片</button>
+        <button type="button" id="settingsButton" class="room-button">设置</button>
+        <a class="room-button" href="/">返回影院</a>
       </div>
     </div>
     <p id="roomTitle">正在连接影院…</p>
     <p id="status" role="status" aria-live="polite"></p>
   </header>
   <main id="remoteMain">
-    <section id="idlePanel" class="panel">
-      <p>选择一部影片：<strong>配对放映</strong>只把手机和大屏连起来，你一个人看，手机控制播放、暂停、前后跳转和进度条；<strong>开房</strong>会把望拉进来一起看，并保存这一场的聊天记录。</p>
-      <select id="filmSelect" aria-label="选择影片"></select>
-      <div class="start-actions">
-        <button type="button" id="pairButton" disabled>配对放映（一个人看）</button>
-        <button type="button" id="openRoomButton" disabled>开房（把望拉进来）</button>
+    <section id="idlePanel" class="remote-panel">
+      <div class="settings-section settings-card">
+        <h3>配对放映 / 开房</h3>
+        <p>选择一部影片：<strong>配对放映</strong>只把手机和大屏连起来，你一个人看，手机控制播放、暂停、前后跳转和进度条；<strong>开房</strong>会把望拉进来一起看，并保存这一场的聊天记录。</p>
+        <select id="filmSelect" aria-label="选择影片"></select>
+        <div class="remote-start-actions">
+          <button type="button" id="pairButton" class="room-button ai-subtitle-confirm" disabled>配对放映（一个人看）</button>
+          <button type="button" id="openRoomButton" class="room-button" disabled>开房（把望拉进来）</button>
+        </div>
       </div>
     </section>
-    <section id="controlPanel" class="panel" hidden>
-      <div class="progress-wrap">
-        <input id="progressRange" type="range" min="0" max="1" step="1" value="0" aria-label="播放进度">
-        <div class="time-row"><span id="currentTime">0:00</span><span id="totalTime">0:00</span></div>
+    <section id="controlPanel" class="remote-panel" hidden>
+      <div class="remote-playback-wrap">
+        <div id="playbackControls" role="group" aria-label="影片播放控制" aria-live="off">
+          <div class="playback-scale">
+            <input id="progressRange" type="range" min="0" max="1" step="1" value="0" aria-label="影片进度">
+          </div>
+          <div class="playback-keys">
+            <button type="button" id="playButton" data-playback-action="play" aria-label="播放"></button>
+            <button type="button" id="backButton" data-playback-action="back" aria-label="后退 5 秒"></button>
+            <button type="button" id="forwardButton" data-playback-action="next" aria-label="前进 5 秒"></button>
+            <time id="currentTime">00:00</time><i aria-hidden="true">/</i><time id="totalTime">00:00</time>
+          </div>
+        </div>
       </div>
-      <div class="transport">
-        <button type="button" id="backButton" class="secondary" aria-label="后退 10 秒">−10s</button>
-        <button type="button" id="playButton" class="play" aria-label="播放或暂停">播放</button>
-        <button type="button" id="forwardButton" class="secondary" aria-label="前进 10 秒">+10s</button>
+      <div class="remote-tools-row">
+        <button type="button" id="screenFullscreenButton" class="room-button">全屏</button>
+        <button type="button" id="bringWangButton" class="room-button ai-subtitle-confirm" hidden>开房（把望拉进来）</button>
+        <button type="button" id="endRoomButton" class="room-button danger">结束房间</button>
       </div>
-      <div class="screen-actions-row">
-        <button type="button" id="screenFullscreenButton">大屏全屏</button>
-      </div>
-      <div class="interactions" id="interactionRow">
-        <button type="button" data-interaction="popcorn">🍿 爆米花</button>
-        <button type="button" data-interaction="cola">🥤 冰可乐</button>
-        <button type="button" data-interaction="cheers">🥂 碰杯</button>
-      </div>
-      <div class="end-row">
-        <button type="button" id="bringWangButton" hidden>开房（把望拉进来）</button>
-        <button type="button" id="endRoomButton">结束房间</button>
+      <div class="remote-interactions" id="interactionRow">
+        <button type="button" class="room-button" data-interaction="popcorn">🍿 爆米花</button>
+        <button type="button" class="room-button" data-interaction="cola">🥤 冰可乐</button>
+        <button type="button" class="room-button" data-interaction="cheers">🥂 碰杯</button>
       </div>
     </section>
-    <div id="historyBar" hidden>
-      <span class="alone-note">目前你一个人在看</span>
+    <div id="historyBar" class="remote-history-bar" hidden>
+      <span class="room-state">目前你一个人在看</span>
       <label for="historySelect">往期消息</label>
       <select id="historySelect" aria-label="选择往期消息"></select>
     </div>
-    <section id="messages" aria-label="聊天记录"></section>
-    <form id="composer" class="composer" hidden>
-      <textarea id="messageInput" rows="1" maxlength="800" placeholder="说点什么，或发弹幕…" aria-label="房间消息"></textarea>
-      <button type="submit" id="sendButton">发送</button>
-    </form>
-  </main>
-  <dialog id="libraryDialog" class="remote-sheet" aria-labelledby="libraryTitle">
-    <header class="sheet-header">
-      <h2 id="libraryTitle">选片</h2>
-      <button type="button" class="sheet-close" data-close-sheet>关闭</button>
-    </header>
-    <div class="sheet-body">
-      <p id="libraryNotice" class="sheet-hint"></p>
-      <div id="libraryList" class="film-list" role="list"></div>
+    <section id="messageList" class="message-list" aria-label="聊天记录"></section>
+    <div class="remote-composer-bar" id="composerBar" hidden>
+      <form id="composer" class="quick-composer">
+        <div class="quick-message-field">
+          <div class="quick-input-shell">
+            <input id="messageInput" type="text" maxlength="800" autocomplete="off" placeholder="说点什么…" aria-label="房间消息">
+          </div>
+          <button type="submit" id="sendButton">发送</button>
+        </div>
+      </form>
     </div>
-    <footer class="sheet-footer">
+  </main>
+  <dialog id="libraryDialog" class="ai-subtitle-dialog viewing-settings-dialog remote-dialog" aria-labelledby="libraryTitle">
+    <header class="cinema-settings-header">
+      <h2 id="libraryTitle">选片</h2>
+      <button type="button" data-close-sheet aria-label="关闭片库" title="关闭"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M3.75 3.75 12.25 12.25M12.25 3.75 3.75 12.25"/></svg></button>
+    </header>
+    <div class="cinema-settings-page remote-library-page">
+      <section class="library-section remote-library-section" aria-label="片库">
+        <div class="section-heading">
+          <div class="library-title-button">
+            <span><small>TONIGHT'S FILM STRIP</small><strong>片库</strong></span>
+          </div>
+          <div class="remote-library-tools">
+            <label class="library-search" for="librarySearch">
+              <span aria-hidden="true">⌕</span>
+              <input id="librarySearch" type="search" autocomplete="off" aria-label="搜索影片" placeholder="搜索影片…">
+            </label>
+            <span class="count-badge" id="libraryCount">0 部影片</span>
+          </div>
+        </div>
+        <div class="library-body">
+          <div class="library-body-inner">
+            <div class="media-strip" id="libraryList"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+    <footer class="remote-library-footer">
       <p id="librarySelected">正在读取片库…</p>
-      <div class="sheet-actions">
-        <button type="button" id="libraryPairButton">配对放映（一个人看）</button>
-        <button type="button" id="libraryRoomButton">开房（把望拉进来）</button>
+      <p id="libraryNotice" class="settings-feedback" role="status"></p>
+      <div class="settings-actions">
+        <button type="button" id="libraryPairButton" class="room-button ai-subtitle-confirm">配对放映（一个人看）</button>
+        <button type="button" id="libraryRoomButton" class="room-button">开房（把望拉进来）</button>
       </div>
     </footer>
   </dialog>
-  <dialog id="settingsDialog" class="remote-sheet" aria-labelledby="settingsTitle">
-    <header class="sheet-header">
-      <h2 id="settingsTitle">设置</h2>
-      <button type="button" class="sheet-close" data-close-sheet>关闭</button>
+  <dialog id="settingsDialog" class="ai-subtitle-dialog viewing-settings-dialog remote-dialog" aria-labelledby="settingsTitle">
+    <header class="cinema-settings-header">
+      <h2 id="settingsTitle">影院设置</h2>
+      <button type="button" data-close-sheet aria-label="关闭影院设置" title="关闭"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M3.75 3.75 12.25 12.25M12.25 3.75 3.75 12.25"/></svg></button>
     </header>
-    <div class="sheet-body">
-      <section class="settings-section">
-        <h3>我的名字</h3>
-        <div class="settings-row">
-          <input id="settingsViewerName" type="text" maxlength="60" autocomplete="nickname" placeholder="user" aria-label="我的名字">
-          <button type="button" id="saveViewerName">保存</button>
+    <nav class="cinema-settings-nav" aria-label="设置分区">
+      <button type="button" data-remote-settings-nav="name" aria-pressed="true">名字与档案</button>
+      <button type="button" data-remote-settings-nav="theme" aria-pressed="false">皮肤</button>
+      <button type="button" data-remote-settings-nav="interaction" aria-pressed="false">互动</button>
+      <button type="button" data-remote-settings-nav="more" aria-pressed="false">更多</button>
+    </nav>
+    <section class="cinema-settings-page" data-remote-settings-page="name">
+      <form class="settings-section settings-card" id="remoteNameForm">
+        <h3><label for="settingsViewerName">我的名字</label></h3>
+        <div class="settings-input-row">
+          <input id="settingsViewerName" type="text" maxlength="60" autocomplete="nickname" placeholder="user" aria-describedby="remoteNameHelp">
+          <button type="button" id="saveViewerName" class="room-button settings-primary-button">保存名字</button>
         </div>
-        <p id="viewerNameStatus" class="sheet-status"></p>
-      </section>
-      <section class="settings-section">
-        <h3>互动</h3>
-        <label class="settings-toggle"><input type="checkbox" id="settingsInteractions"><span>允许零食和碰杯互动</span></label>
-        <p id="interactionStatus" class="sheet-status"></p>
-      </section>
-      <section class="settings-section">
-        <h3>影院皮肤</h3>
-        <label for="settingsThemeSelect">主影院界面皮肤（遥控器保持简洁样式）</label>
-        <select id="settingsThemeSelect"></select>
-        <p id="themeStatus" class="sheet-status"></p>
-      </section>
-      <section class="settings-section">
-        <h3>更多</h3>
-        <p class="sheet-hint">片库整理、字幕、AI 连接和观影同伴等完整设置请在本机影院界面操作。</p>
-        <a class="sheet-link" href="/">打开影院主界面 ↗</a>
-      </section>
-    </div>
+        <p id="remoteNameHelp">聊天、弹幕和往期记录都会显示这个名字。留空时显示 user。</p>
+        <p id="viewerNameStatus" class="settings-feedback" role="status"></p>
+      </form>
+    </section>
+    <section class="cinema-settings-page" data-remote-settings-page="theme" hidden>
+      <div class="settings-section settings-card">
+        <h3><label for="settingsThemeSelect">影院皮肤</label></h3>
+        <select id="settingsThemeSelect" aria-label="影院皮肤"></select>
+        <p>作用于主影院界面和 iPad 影院页面；手机遥控器保持简洁样式。</p>
+        <p id="themeStatus" class="settings-feedback" role="status"></p>
+      </div>
+    </section>
+    <section class="cinema-settings-page" data-remote-settings-page="interaction" hidden>
+      <div class="settings-section settings-card">
+        <h3>观影互动</h3>
+        <div class="settings-check-card">
+          <label class="viewing-cadence-label settings-check-label" for="settingsInteractions">
+            <span><input id="settingsInteractions" type="checkbox"> 允许零食和碰杯互动</span>
+            <small>开启后房间里的互动按钮可以发送爆米花、可乐和碰杯。</small>
+          </label>
+        </div>
+        <p id="interactionStatus" class="settings-feedback" role="status"></p>
+      </div>
+    </section>
+    <section class="cinema-settings-page" data-remote-settings-page="more" hidden>
+      <div class="settings-section settings-card">
+        <h3>更多设置</h3>
+        <p>片库整理、字幕、AI 连接和观影同伴等完整设置请在本机影院界面操作。</p>
+        <div class="settings-actions">
+          <a class="room-button" href="/">打开影院主界面 ↗</a>
+        </div>
+      </div>
+    </section>
   </dialog>
-  <script src="/remote.js?v=20270101-5"></script>
+  <script src="/remote.js?v=20270101-7"></script>
 </body>
 </html>

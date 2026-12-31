@@ -555,7 +555,7 @@ test('main static assets are versioned and uncached, while phone remote pairs so
   assert.match(html, /href="\/styles\.css\?v=[^"]+"/);
   assert.match(app, /from '\.\/theme-manager\.js\?v=[^']+'/);
   assert.match(server, /'cache-control': 'no-store'/);
-  assert.match(remoteHtml, /<section id="idlePanel" class="panel">/);
+  assert.match(remoteHtml, /<section id="idlePanel" class="remote-panel">/);
   assert.match(remoteHtml, /配对放映（一个人看）/);
   assert.match(remoteHtml, /开房（把望拉进来）/);
   assert.match(remoteHtml, /id="historyBar"/);
@@ -586,8 +586,8 @@ test('paired solo playback has its own shareable state, while opening a room cle
   assert.match(screenJs, /stateVersion: appliedSoloStateVersion/);
   assert.match(remoteHtml, /id="pairButton"/);
   assert.match(remoteHtml, /id="bringWangButton"/);
-  assert.match(remoteHtml, /id="libraryButton">选片/);
-  assert.match(remoteHtml, /id="settingsButton">设置/);
+  assert.match(remoteHtml, /id="libraryButton"[^>]*>选片/);
+  assert.match(remoteHtml, /id="settingsButton"[^>]*>设置/);
   assert.match(remoteHtml, /id="libraryDialog"/);
   assert.match(remoteHtml, /id="settingsDialog"/);
   assert.match(remoteHtml, /id="settingsViewerName"/);
@@ -608,4 +608,17 @@ test('paired solo playback has its own shareable state, while opening a room cle
   assert.match(remoteJs, /\/api\/themes\/select/);
   assert.match(remoteJs, /历史|往期|loadHistoryMessages/);
   assert.match(remoteJs, /目前你一个人在看/);
+  assert.match(remoteHtml, /href="\/styles\.css\?v=/);
+  assert.match(remoteHtml, /href="\/playback-controls\.css\?v=/);
+  assert.match(remoteHtml, /id="playbackControls"[^>]*role="group"/);
+  assert.match(remoteHtml, /class="playback-keys"/);
+  assert.match(remoteHtml, /id="messageList"[^>]*class="message-list"/);
+  assert.match(remoteHtml, /class="quick-composer"/);
+  assert.match(remoteHtml, /class="ai-subtitle-dialog viewing-settings-dialog remote-dialog"[^>]*id="settingsDialog"|id="settingsDialog"[^>]*class="ai-subtitle-dialog viewing-settings-dialog remote-dialog"/);
+  assert.match(remoteHtml, /class="cinema-settings-nav"/);
+  assert.match(remoteHtml, /class="settings-section settings-card"/);
+  assert.match(remoteHtml, /class="library-section remote-library-section"/);
+  assert.match(remoteJs, /setPlaybackIcon/);
+  assert.match(remoteJs, /media-card/);
+  assert.match(remoteJs, /message-item sender-/);
 });
