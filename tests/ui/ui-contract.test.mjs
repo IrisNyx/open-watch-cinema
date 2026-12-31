@@ -62,9 +62,9 @@ test('cinema settings connect viewer names and AI profiles alongside cadence whi
   assert.match(html, /id="viewerNameForm"/);
   assert.match(html, /id="aiProfileSelect"/);
   assert.match(html, /已连接的 AI 继续使用各自的档案/);
-  assert.match(html, /<span>AI 查看间隔<\/span>/);
-  assert.match(html, /默认 2 秒，可设为 0\.5 至 30 秒/);
-  assert.match(html, /id="viewingIntervalInput"[^>]*type="number"[^>]*min="0\.5"[^>]*max="30"/);
+  assert.match(html, /<span>AI 查看间隔（MCP \/ 其他客户端）<\/span>/);
+  assert.match(html, /默认 2 秒，可设为 0\.5 至 60 秒/);
+  assert.match(html, /id="viewingIntervalInput"[^>]*type="number"[^>]*min="0\.5"[^>]*max="60"/);
   assert.match(html, /id="viewingSettingsSave"[^>]*>保存设置<\/button>/);
   assert.match(app, /openViewingSettings\('names'\)/);
   assert.match(app, /已保存 · 每/);
@@ -130,7 +130,7 @@ test('viewer-adjustable cadence uses a small screen setting and real server API'
   ]);
   assert.match(html, /id="viewingSettingsButton"/);
   assert.match(html, /id="viewingSettingsDialog"/);
-  assert.match(html, /id="viewingIntervalInput"[^>]*type="number"[^>]*min="0\.5"[^>]*max="30"/);
+  assert.match(html, /id="viewingIntervalInput"[^>]*type="number"[^>]*min="0\.5"[^>]*max="60"/);
   assert.match(css, /\.screen-action-button\.viewing-settings-button/);
   assert.match(app, /installPlaybackHeartbeat/);
   assert.match(app, /setInterval\(\(\) => \{[\s\S]*?schedulePlaybackSync\(\);[\s\S]*?\}, viewingIntervalMs\)/);

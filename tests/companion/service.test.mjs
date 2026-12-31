@@ -2,15 +2,17 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { openDatabase } from '../../src/storage/database.mjs';
 import { setCompanionSettings, getSeriesSummaries } from '../../src/companion/settings.mjs';
-import { createCompanionService } from '../../src/companion/service.mjs';
+import { createCompanionService, formatMovieTitle } from '../../src/companion/service.mjs';
 
 test('companion service turns tick + video into gateway request, executes tool calls, posts reply and writes episode summary', async () => {
   const db = openDatabase(':memory:');
   const posted = [];
   const clipCalls = [];
   const gatewayCalls = [];
+  const writebacks = [];
   const registryCalls = [];
-  const item = { id: 'film-1', title: '第1集', collection: '某剧 第一季', absolutePath: 'C:/films/ep1.mp4' };
+  const item = { id: 'film-1', title: '第1集', collection: '某剧 第一季', absolutePath: 'C:/films/ep1.mp4', durationMs: 7200000 };
+  let finalRoom = null;
   let active = {
     id: 'room-1', mediaId: 'film-1', mediaTitle: '第1集', status: 'active',
     playbackState: 'playing', lastPositionMs: 61000, seekVersion: 0
@@ -54,13 +56,14 @@ test('companion service turns tick + video into gateway request, executes tool c
   const service = createCompanionService({
     db,
     getActiveRoom: () => active,
-    getRoom: () => active,
+    getRoom: () => finalRoom || active,
     getItem: () => item,
     getMediaItems: () => [item],
     getProfileId: () => 'ai-1',
     getOpeningMessage: () => '今晚一起看第一集',
     baseUrl: () => 'http://127.0.0.1:4182',
     createRuntimeImpl: async () => fakeRuntime,
+    cinemaWritebackImpl: async (args) => { writebacks.push(args); return { ok: true, session: 'wang' }; },
     extractClipImpl: async (args) => { clipCalls.push(args); return Buffer.from('fake-mp4'); },
     gatewayChatImpl: async (input) => {
       gatewayCalls.push(input);
@@ -82,6 +85,12 @@ test('companion service turns tick + video into gateway request, executes tool c
     enabled: true, gatewayToken: 'tok', gatewayUrl: 'http://127.0.0.1:8080',
     intervalSeconds: 60, videoEnabled: true, videoSeconds: 30, includeStoryboards: true, enableTools: true
   });
+  db.prepare(`insert into watch_sessions (id, media_id, media_title, status, opened_at, ended_at, last_position_ms, updated_at)
+    values ('room-1', 'film-1', '第1集', 'ended', '2026-12-30T17:00:00.000Z', '2026-12-30T18:00:00.000Z', 125000, '2026-12-30T18:00:00.000Z')`).run();
+  db.prepare(`insert into watch_messages (session_id, media_id, sender_name, sender_kind, sender_identity, content, media_time_ms, created_at)
+    values ('room-1', 'film-1', '', 'user', 'viewer', '这一幕好吵，像不像你半夜开风扇。', 60000, '2026-12-30T17:01:00.000Z')`).run();
+  db.prepare(`insert into watch_messages (session_id, media_id, sender_name, sender_kind, sender_identity, content, media_time_ms, created_at)
+    values ('room-1', 'film-1', '', 'ai', 'ai-1', '我才没有半夜开风扇，别乱栽赃。', 61000, '2026-12-30T17:01:01.000Z')`).run();
 
   // 第一次 poll 建立运行时，锚点 = 当前播放头（61s），不到间隔不发。
   await service.pollOnce();
@@ -115,7 +124,8 @@ test('companion service turns tick + video into gateway request, executes tool c
   assert.equal(posted[0].content, '记下了，继续看。');
   assert.equal(registryCalls.filter((call) => call.name === 'cinema_notebook').length, 1);
 
-  // 房间结束 → 让 AI 同伴自己写本集摘要并存进系列摘要。
+  // 房间结束 → 让 AI 同伴自己写本集摘要并存进系列摘要，同时按结束房间的位置/日期写回主 session。
+  finalRoom = { id: 'room-1', lastPositionMs: 125000, endedAt: '2026-12-30T18:00:00.000Z' };
   active = null;
   await service.pollOnce();
   assert.equal(gatewayCalls.length, 3);
@@ -124,5 +134,31 @@ test('companion service turns tick + video into gateway request, executes tool c
   assert.equal(summaries.length, 1);
   assert.equal(summaries[0].mediaId, 'film-1');
   assert.match(summaries[0].summary, /本集摘要/);
+  const summaryPrompt = String(gatewayCalls[2].messages[0].content);
+  assert.match(summaryPrompt, /互相吐槽/);
+  assert.match(summaryPrompt, /离开电影院的自己/);
+  assert.match(summaryPrompt, /纯剧情复述要克制/);
+  assert.match(summaryPrompt, /可以写你对影片的分析和“影评”/);
+  assert.match(summaryPrompt, /日期：2026-12-31（凌晨）/);
+  assert.match(summaryPrompt, /结束时间：02:00/);
+  assert.match(summaryPrompt, /看到：2:05 \/ 2:00:00/);
+  assert.match(summaryPrompt, /不是影院系统生成的总结/);
+  assert.match(summaryPrompt, /【最后 5 轮真实对话（影院房间里的原话，不是系统生成的观影资料）】/);
+  assert.match(summaryPrompt, /真实对话提示/);
+  assert.match(summaryPrompt, /\[1:00\] 夜鸢：这一幕好吵/);
+  assert.match(summaryPrompt, /\[1:01\] 望：我才没有半夜开风扇/);
+  assert.equal(writebacks.length, 1);
+  assert.equal(writebacks[0].roomId, 'room-1');
+  assert.equal(writebacks[0].sessionId, 'wang-cinema-season-test');
+  assert.equal(writebacks[0].content, '本集摘要：甲乙相遇，留下一个疑问。我很喜欢最后那个镜头。');
   db.close();
+});
+
+test('formatMovieTitle turns release filenames into clean cinema titles', () => {
+  assert.equal(formatMovieTitle('Casino.Royale.2006.2160p.BluRay.REMUX.DV.HDR.HEVC.DTS-HD.MA.5.1-老K'), 'Casino Royale (2006)');
+  assert.equal(formatMovieTitle('Blade.Runner.2049.2017.2160p.WEB-DL.H265-A/B'), 'Blade Runner 2049 (2017)');
+  assert.equal(formatMovieTitle('2001.A.Space.Odyssey.1968.1080p.BluRay.x264'), '2001 A Space Odyssey (1968)');
+  assert.equal(formatMovieTitle('流浪地球.2019.2160p.BluRay.HEVC'), '流浪地球 (2019)');
+  assert.equal(formatMovieTitle('第1集'), '第1集');
+  assert.equal(formatMovieTitle('Casino Royale (2006)'), 'Casino Royale (2006)');
 });

@@ -24,12 +24,20 @@ import { initializeNotebook, readNotebook, writeNotebook, writeNotebookBatch, re
 import { notebookScopeKey } from './src/storage/notebook-scope.mjs';
 import { getCompanionSettings, setCompanionSettings } from './src/companion/settings.mjs';
 import { createCompanionService } from './src/companion/service.mjs';
+import {
+  createQuarkRemoteLibrary, publicQuarkInfo,
+  normalizeQuarkFid, normalizeQuarkStreamUrl, extractQuarkCookie
+} from './src/media/quark-remote.mjs';
+import { probeQuarkStream, proxyQuarkStream, quarkUpstreamHeaders } from './src/media/quark-stream.mjs';
+import { extractQuarkSubtitles, cuesInRange, cuesToWebVtt, createQuarkDialogueStore } from './src/media/quark-subtitles.mjs';
 import { randomUUID } from 'node:crypto';
 import { openBrowser } from './src/media/browser-launcher.mjs';
-import { createReadStream, existsSync } from 'node:fs';
-import { mkdir, readFile, stat } from 'node:fs/promises';
+import { appendFileSync, createReadStream, createWriteStream, existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, stat, statfs } from 'node:fs/promises';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import http from 'node:http';
-import { basename, dirname, extname, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -87,10 +95,42 @@ import {
 // 1. Configuration and shared application state
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
+const CRASH_LOG = resolve(ROOT, 'cinema-crash.log');
+function recordCrash(kind, error) {
+  try {
+    appendFileSync(CRASH_LOG, `[${new Date().toISOString()}] ${kind}: ${error?.stack || error}\n`);
+  } catch { /* 崩溃日志失败不影响主流程 */ }
+}
+process.on('uncaughtExceptionMonitor', (error, origin) => recordCrash('uncaughtException:' + origin, error));
+process.on('unhandledRejection', (reason) => {
+  recordCrash('unhandledRejection', reason);
+  setImmediate(() => { throw reason; });
+});
 const PUBLIC_ROOT = resolve(ROOT, 'public');
 const LOCAL_DATA_ROOT = resolve(process.env.LOCAL_DATA_ROOT || resolve(ROOT, 'local-data'));
 const MEDIA_ROOT = resolve(LOCAL_DATA_ROOT, 'media');
 const AI_PACKAGES_ROOT = resolve(LOCAL_DATA_ROOT, 'ai-packages');
+const quarkRemote = createQuarkRemoteLibrary(resolve(LOCAL_DATA_ROOT, 'quark-remote.json'));
+const quarkDialogueStore = createQuarkDialogueStore(resolve(LOCAL_DATA_ROOT, 'quark-subtitles'));
+const quarkDialogueJobs = new Map();
+const quarkDialogueStatus = new Map();
+const remoteDownloadJobs = new Map();
+const roomEvidenceFrames = new Map();
+
+function recordRoomEvidenceFrame(roomId, frame) {
+  const list = roomEvidenceFrames.get(roomId) || [];
+  list.push(frame);
+  while (list.length > 16) list.shift();
+  roomEvidenceFrames.set(roomId, list);
+  for (const key of roomEvidenceFrames.keys()) {
+    if (roomEvidenceFrames.size <= 12) break;
+    if (key !== roomId) roomEvidenceFrames.delete(key);
+  }
+}
+
+function getRoomEvidenceFrames(roomId) {
+  return roomEvidenceFrames.get(roomId) || [];
+}
 
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.PORT || 4182);
@@ -115,6 +155,8 @@ const STATIC_FILES = new Map([
   ['/ai-connect-settings.js', ['ai-connect-settings.js', 'text/javascript; charset=utf-8']],
   ['/companion-settings.js', ['companion-settings.js', 'text/javascript; charset=utf-8']],
   ['/companion-guide.md', ['../docs/观影须知/观影同伴使用说明.md', 'text/markdown; charset=utf-8']],
+  ['/quark-cinema-bridge.user.js', ['quark-cinema-bridge.user.js', 'text/javascript; charset=utf-8']],
+  ['/quark-bridge-guide.md', ['../docs/观影须知/夸克在线片源使用说明.md', 'text/markdown; charset=utf-8']],
   ['/quick-message-settings.js', ['quick-message-settings.js', 'text/javascript; charset=utf-8']],
   ['/codex-screening-settings.js', ['codex-screening-settings.js', 'text/javascript; charset=utf-8']],
   ['/notebook.js', ['notebook.js', 'text/javascript; charset=utf-8']],
@@ -280,6 +322,7 @@ const routeGroups = [
   }),
   handleAiActivityRoutes,
   handleSystemRoutes,
+  handleQuarkRoutes,
   handleMediaRoutes,
   handleRoomRoutes,
   handleJournalExport,
@@ -360,6 +403,8 @@ function requirePlainObject(value, label) {
 
 function publicMediaItem(item) {
   const source = mediaById.get(item.id);
+  const remote = source?.remote || null;
+  const remoteDownload = remote ? activeRemoteDownloadForMedia(item.id) : null;
   const subtitleTracks = (source?.subtitleTracks || []).map((track) => ({
     id: track.id,
     streamIndex: track.streamIndex,
@@ -373,8 +418,43 @@ function publicMediaItem(item) {
     format: track.format,
     url: `/api/media/${item.id}/subtitles/${encodeURIComponent(track.id)}`
   }));
+  if (remote && quarkDialogueStatus.get(item.id) === 'ready') {
+    subtitleTracks.unshift({
+      id: 'quark-dialogue',
+      streamIndex: null,
+      sourceCodec: 'mov_text',
+      language: 'zh',
+      title: '内封字幕',
+      label: '内封字幕',
+      default: true,
+      forced: false,
+      hearingImpaired: false,
+      format: 'webvtt',
+      url: `/api/media/${item.id}/subtitles/quark-dialogue`
+    });
+  }
   return {
     ...item,
+    ...(remote && {
+      compatibilityStatus: 'ready',
+      remote: {
+        provider: remote.provider,
+        fid: remote.fid,
+        pageUrl: remote.pageUrl || '',
+        updatedAt: remote.updatedAt,
+        dialogueStatus: quarkDialogueStatus.get(item.id) || 'pending',
+        ...(remoteDownload && {
+          downloadJob: {
+            id: remoteDownload.id,
+            status: remoteDownload.status,
+            progress: remoteDownload.progress,
+            bytes: remoteDownload.bytes,
+            totalBytes: remoteDownload.totalBytes,
+            stage: remoteDownload.stage
+          }
+        })
+      }
+    }),
     subtitleJob: subtitleJobs.get(item.id),
     collectionPath: source?.collection || '',
     skipConfig: source?.skipConfig ?? null,
@@ -417,15 +497,17 @@ function publicProfile(pkg) {
   return mode === 'full' ? { mode, height: pkg.imageSettings?.storyboardHeight || 480 } : { mode };
 }
 
-function acceptCatalog({items, collections, retainedFilms = [], pendingSubtitles, issues}) {
+function acceptCatalog({items: localItems = [], collections = [], retainedFilms = [], pendingSubtitles = [], issues = []}) {
+  const localIds = new Set(localItems.map(item => item.id));
+  const items = [...localItems, ...quarkRemote.listItems().filter(item => !localIds.has(item.id))];
   shelf = {
     folders: collections.filter(Boolean).map(path => ({ path, name: path.split('/').at(-1) })),
     issues: pendingSubtitles.map(entry => ({ ...entry, id: entry.relativePath })),
     retainedFilms,
     notices: issues
   };
-  const signature = JSON.stringify([items.map(({id, relativePath, size, modifiedAt, skipConfig, skipRanges}) =>
-    [id, relativePath, size, modifiedAt, skipConfig, skipRanges]), shelf]);
+  const signature = JSON.stringify([items.map(({id, title, relativePath, size, modifiedAt, skipConfig, skipRanges}) =>
+    [id, title, relativePath, size, modifiedAt, skipConfig, skipRanges]), shelf]);
   const trackSignature = JSON.stringify(items.map(item => [item.id,item.subtitleTracks.map(track => track.id)]));
   if (signature !== lastCatalog) {
     syncMediaIndex(database, items);
@@ -467,7 +549,24 @@ function activeAiJobForMedia(mediaId) {
   ));
 }
 
+function activeRemoteDownloadForMedia(mediaId) {
+  return [...remoteDownloadJobs.values()].find((job) => (
+    job.mediaId === mediaId && ['queued', 'processing'].includes(job.status)
+  ));
+}
+
+function safeRemoteDownloadTitle(title) {
+  let value = String(title || '').replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, ' ').replace(/\s+/g, ' ').trim();
+  value = value.replace(/^[ .]+|[ .]+$/gu, '').slice(0, 110);
+  if (!value || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(value)) value = '夸克在线影片';
+  return value;
+}
+
 async function refreshAiPackage(item, { signal } = {}) {
+  if (item.remote) {
+    item.aiPackage = null;
+    return null;
+  }
   const aiPackage = await readAiPackage(null, item.id, { packagePath: item.packagePath, signal });
   item.aiPackage = aiPackage;
   const current = mediaById.get(item.id);
@@ -491,6 +590,9 @@ function publicJob(job) {
     oldPackageDisposition: job.oldPackageDisposition || null,
     preparedThroughMs: job.preparedThroughMs ?? null,
     replacementMediaId: job.replacementMediaId || null,
+    bytes: job.bytes ?? null,
+    totalBytes: job.totalBytes ?? null,
+    cancelRequested: job.cancelRequested === true,
     status: job.status,
     stage: job.stage,
     progress: job.progress,
@@ -842,6 +944,7 @@ async function mediaDeletePreview(item) {
 }
 
 function assertFilmReadyForJob(item) {
+  if (item.remote) throw new Error('夸克在线片源暂不支持准备本地文件或观影包。');
   if (subtitleJobs.active(item.id)) throw new Error('字幕正在提取，请稍后再试。');
   if (filesystemEdits.has(item.id) || mediaById.get(item.id)?.absolutePath !== item.absolutePath) {
     throw new Error('影片文件正在整理或已经移动，请刷新片库。');
@@ -867,6 +970,15 @@ async function serveStatic(pathname, response) {
 async function streamMedia(request, response, item) {
   if (activeJobForMedia(item.id)) {
     sendText(response, 409, 'This film is being prepared. Wait for the preparation to finish.');
+    return;
+  }
+  if (item.remote) {
+    const source = quarkRemote.streamSource(item.id);
+    if (!source) {
+      sendText(response, 404, '夸克片源已移除，请重新同步。');
+      return;
+    }
+    await proxyQuarkStream(request, response, source);
     return;
   }
 
@@ -916,6 +1028,22 @@ async function streamMedia(request, response, item) {
 }
 
 async function serveSubtitle(response, item, subtitleId) {
+  if (item.remote && subtitleId === 'quark-dialogue') {
+    const cached = await quarkDialogueStore.read(item.id).catch(() => null);
+    if (!cached?.cues?.length) {
+      sendText(response, 404, '夸克内封字幕尚未提取完成。');
+      return;
+    }
+    const content = Buffer.from(cuesToWebVtt(cached.cues), 'utf8');
+    response.writeHead(200, {
+      'content-type': 'text/vtt; charset=utf-8',
+      'content-length': content.byteLength,
+      'cache-control': 'private, no-store',
+      'x-content-type-options': 'nosniff'
+    });
+    response.end(content);
+    return;
+  }
   const track = (item.subtitleTracks || []).find((candidate) => candidate.id === subtitleId);
   if (!track) {
     sendText(response, 404, 'Subtitle track not found.');
@@ -1068,6 +1196,15 @@ async function handleAiActivityRoutes({ request, response, pathname, url }) {
 async function handleSystemRoutes({ request, response, url, pathname, signal }) {
 if (request.method === 'GET' && pathname === '/api/events') {
   roomEvents.subscribe(request, response); return true;
+}
+if (request.method === 'POST' && pathname === '/api/system/shutdown') {
+  if (!localLibraryRequest(request)) {
+    sendJson(response, 403, { error: '请在本机影院关闭服务。' });
+    return true;
+  }
+  sendJson(response, 200, { ok: true, stopping: true });
+  setTimeout(() => { void shutdown(); }, 120);
+  return true;
 }
 if (pathname === '/api/mcp-resume-prompt' && ['GET', 'POST'].includes(request.method)) {
   if (!localLibraryRequest(request)) {
@@ -1340,6 +1477,260 @@ if (request.method === 'GET' && pathname === '/api/observer/status') {
 }
 
 // Media library and deletion.
+async function ensureQuarkDialogue(id, { force = false } = {}) {
+  if (quarkDialogueJobs.has(id)) return quarkDialogueJobs.get(id);
+  const cached = await quarkDialogueStore.read(id).catch(() => null);
+  if (cached) {
+    quarkDialogueStatus.set(id, cached.status === 'ready' ? 'ready' : 'empty');
+    return cached;
+  }
+  if (!force && quarkDialogueStatus.get(id) === 'extracting') return null;
+  const source = quarkRemote.streamSource(id);
+  if (!source) return null;
+  quarkDialogueStatus.set(id, 'extracting');
+  const promise = extractQuarkSubtitles(source).then(async (result) => {
+    const saved = await quarkDialogueStore.write(id, {
+      fid: source.fid,
+      status: result.status,
+      cues: result.cues,
+      source: 'quark-mov_text',
+      extractedAt: new Date().toISOString(),
+      stats: result.stats
+    });
+    quarkDialogueStatus.set(id, result.status === 'ready' ? 'ready' : 'empty');
+    roomEvents.publish('library-changed');
+    return saved;
+  }).catch((error) => {
+    quarkDialogueStatus.set(id, 'failed');
+    console.warn('夸克对白提取失败：' + (error?.message || String(error)));
+    return null;
+  }).finally(() => {
+    quarkDialogueJobs.delete(id);
+  });
+  quarkDialogueJobs.set(id, promise);
+  return promise;
+}
+
+async function startRemoteDownload(job, item, source) {
+  let tempDir = null;
+  const controller = new AbortController();
+  job.abort = controller;
+  try {
+    job.status = 'processing';
+    job.stage = '正在连接夸克片源';
+    const response = await fetch(source.streamUrl, {
+      headers: quarkUpstreamHeaders(source),
+      redirect: 'follow',
+      signal: controller.signal
+    });
+    if (!response.ok || !response.body) {
+      await response.body?.cancel?.();
+      throw new Error(`夸克播放地址不可用（HTTP ${response.status}）。请在夸克页面重新同步。`);
+    }
+    const total = Number(response.headers.get('content-length')) || Number(item.size) || 0;
+    job.totalBytes = total || null;
+    if (total > 0) {
+      let free = null;
+      try {
+        const info = await statfs(MEDIA_ROOT);
+        free = Number(info.bavail) * Number(info.bsize);
+      } catch { /* 某些文件系统不支持 statfs，忽略空间预检 */ }
+      if (Number.isFinite(free) && free < total + 256 * 1024 * 1024) {
+        throw new Error('磁盘空间不足：下载这部片源需要约 ' + Math.ceil(total / 1024 / 1024) + ' MB 可用空间。');
+      }
+    }
+    tempDir = await mkdtemp(join(MEDIA_ROOT, '.cinema-download-'));
+    const tempPath = join(tempDir, 'quark-source.mp4');
+    let lastProgressAt = 0;
+    const counter = new Transform({
+      transform(chunk, _encoding, callback) {
+        job.bytes += chunk.length;
+        const now = Date.now();
+        if (now - lastProgressAt > 400) {
+          lastProgressAt = now;
+          job.progress = total > 0 ? Math.min(98, job.bytes / total * 100) : null;
+        }
+        callback(null, chunk);
+      }
+    });
+    await pipeline(Readable.fromWeb(response.body), counter, createWriteStream(tempPath, { flags: 'wx' }), { signal: controller.signal });
+    if (controller.signal.aborted) throw Object.assign(new Error('cancelled'), { name: 'AbortError' });
+    if (job.bytes <= 0) throw new Error('夸克片源下载为空。');
+    if (total > 0 && job.bytes < total) throw new Error(`下载不完整（${job.bytes}/${total} 字节）。`);
+    job.progress = 99;
+    job.stage = '正在导入片库';
+    const safeTitle = safeRemoteDownloadTitle(item.title);
+    await filmLibrary.adoptLocalFile(item.id, safeTitle + '.mp4', tempPath, { title: safeTitle });
+    quarkRemote.remove(item.id);
+    quarkDialogueStatus.delete(item.id);
+    await rescanMedia();
+    const localItem = mediaById.get(item.id);
+    if (localItem && !localItem.subtitleJob && !(localItem.subtitleTracks?.length)) {
+      try {
+        await subtitleJobs.start(localItem, {});
+        job.stage = '正在提取内封字幕';
+        job.message = '已转为本地片源，正在提取内封字幕…';
+        const deadline = Date.now() + 120 * 1000;
+        while (subtitleJobs.active(localItem.id) && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          const subtitleJob = subtitleJobs.get(localItem.id);
+          if (subtitleJob?.status === 'processing' && Number.isFinite(subtitleJob.progress)) {
+            job.message = `正在提取内封字幕 ${Math.round(subtitleJob.progress)}%`;
+          }
+        }
+      } catch { /* 字幕提取失败不阻塞下载完成；仍可作为本地片源准备观看包 */ }
+    }
+    job.status = 'done';
+    job.progress = 100;
+    job.stage = '已转为本地片源';
+    job.message = '已下载并转为本地片源，内封字幕已提取，可以准备观影包了。';
+    roomEvents.publish('library-changed');
+    roomEvents.publish('room');
+  } catch (error) {
+    if (controller.signal.aborted || job.cancelRequested) {
+      job.status = 'cancelled';
+      job.stage = '已停止下载';
+      job.progress = null;
+      job.error = null;
+      job.message = '已停止下载。';
+    } else {
+      job.status = 'error';
+      job.stage = '下载失败';
+      job.progress = null;
+      job.error = error?.message || String(error);
+      console.warn('夸克片源下载失败：' + job.error);
+    }
+  } finally {
+    job.finishedAt = new Date().toISOString();
+    if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+    const timer = setTimeout(() => remoteDownloadJobs.delete(job.id), 30 * 60 * 1000);
+    timer.unref?.();
+  }
+}
+
+function setQuarkCorsHeaders(request, response) {
+  const origin = request.headers.origin;
+  if (origin === 'https://pan.quark.cn') {
+    response.setHeader('access-control-allow-origin', origin);
+    response.setHeader('vary', 'origin');
+  }
+  response.setHeader('access-control-allow-methods', 'POST, OPTIONS');
+  response.setHeader('access-control-allow-headers', 'content-type');
+}
+
+async function handleQuarkRoutes({ request, response, pathname }) {
+  if (pathname === '/api/quark/register') {
+    setQuarkCorsHeaders(request, response);
+    if (request.method === 'OPTIONS') {
+      response.writeHead(204);
+      response.end();
+      return true;
+    }
+    if (request.method !== 'POST') return false;
+    try {
+      const body = await readJsonBody(request, 32 * 1024);
+      const fid = normalizeQuarkFid(body.fid);
+      const streamUrl = normalizeQuarkStreamUrl(body.streamUrl);
+      const cookie = extractQuarkCookie(body.cookie);
+      const probe = await probeQuarkStream({ streamUrl, cookie });
+      const entry = quarkRemote.upsert({
+        ...body,
+        fid,
+        streamUrl,
+        cookie,
+        ...(probe.size ? { size: probe.size } : {})
+      });
+      await rescanMedia();
+      quarkDialogueStatus.delete(entry.id);
+      void ensureQuarkDialogue(entry.id, { force: true });
+      sendJson(response, 200, { ok: true, media: publicQuarkInfo(entry) });
+    } catch (error) {
+      sendJson(response, 400, { error: error.message });
+    }
+    return true;
+  }
+
+  const cancelDownloadMatch = /^\/api\/quark\/([a-f0-9]{24})\/download\/cancel$/.exec(pathname);
+  if (request.method === 'POST' && cancelDownloadMatch) {
+    if (!localLibraryRequest(request)) {
+      sendJson(response, 403, { error: '请在本机影院停止下载。' });
+      return true;
+    }
+    const job = activeRemoteDownloadForMedia(cancelDownloadMatch[1]);
+    if (!job) {
+      sendJson(response, 404, { error: '没有正在进行的下载。' });
+      return true;
+    }
+    job.cancelRequested = true;
+    job.stage = '正在停止下载';
+    job.abort?.abort();
+    sendJson(response, 202, { ok: true, job: publicJob(job) });
+    return true;
+  }
+
+  const downloadMatch = /^\/api\/quark\/([a-f0-9]{24})\/download$/.exec(pathname);
+  if (request.method === 'POST' && downloadMatch) {
+    if (!localLibraryRequest(request)) {
+      sendJson(response, 403, { error: '请在本机影院下载片源。' });
+      return true;
+    }
+    const id = downloadMatch[1];
+    const item = mediaById.get(id);
+    if (!item?.remote) {
+      sendJson(response, 404, { error: '在线片源不存在或已转为本地片源。' });
+      return true;
+    }
+    if (getActiveSession(database)?.mediaId === id) {
+      sendJson(response, 409, { error: '请先结束这部影片的房间，再下载并转为本地片源。' });
+      return true;
+    }
+    if (filesystemEdits.has(id) || activeJobForMedia(id) || activeAiJobForMedia(id) || activeRemoteDownloadForMedia(id)) {
+      sendJson(response, 409, { error: '这部影片正在处理中，请稍后再试。' });
+      return true;
+    }
+    const source = quarkRemote.streamSource(id);
+    if (!source) {
+      sendJson(response, 404, { error: '夸克播放地址已失效，请重新在夸克页面同步。' });
+      return true;
+    }
+    const job = {
+      id: randomUUID(), kind: 'remote-download', mediaId: id, title: item.title,
+      status: 'queued', stage: '等待下载', progress: 0, bytes: 0,
+      totalBytes: item.size || null, startedAt: new Date().toISOString()
+    };
+    remoteDownloadJobs.set(job.id, job);
+    void startRemoteDownload(job, item, source);
+    sendJson(response, 202, { job: publicJob(job) });
+    return true;
+  }
+
+  const removeMatch = /^\/api\/quark\/remote\/([a-f0-9]{24})$/.exec(pathname);
+  if (request.method === 'DELETE' && removeMatch) {
+    if (!localLibraryRequest(request)) {
+      sendJson(response, 403, { error: '请在本机影院移除在线片源。' });
+      return true;
+    }
+    const id = removeMatch[1];
+    if (getActiveSession(database)?.mediaId === id) {
+      sendJson(response, 409, { error: '请先结束这部影片的房间，再移除在线片源。' });
+      return true;
+    }
+    if (activeRemoteDownloadForMedia(id)) {
+      sendJson(response, 409, { error: '这部影片正在下载，请等待下载完成。' });
+      return true;
+    }
+    if (!quarkRemote.remove(id)) {
+      sendJson(response, 404, { error: '在线片源不存在或已移除。' });
+      return true;
+    }
+    await rescanMedia();
+    roomEvents.publish('library-changed');
+    sendJson(response, 200, { ok: true, items: listPublicMedia() });
+    return true;
+  }
+  return false;
+}
+
 async function handleMediaRoutes({ request, response, url, pathname, signal }) {
 const filmSkipSettings = /^\/api\/media\/([a-f0-9]{24})\/skip-settings$/.exec(pathname);
 const collectionSkipSettings = pathname === '/api/library/skip-settings';
@@ -1604,10 +1995,12 @@ if (request.method === 'POST' && pathname === '/api/rooms/open') {
     sendJson(response, 404, { error: 'Select a film from the current library before opening a room.' });
     return true;
   }
-  if (filesystemEdits.has(item.id) || activeJobForMedia(item.id) || activeAiJobForMedia(item.id)?.operation === 'upgrade') {
+  if (filesystemEdits.has(item.id) || activeJobForMedia(item.id) || activeAiJobForMedia(item.id)?.operation === 'upgrade'
+      || activeRemoteDownloadForMedia(item.id)) {
     sendJson(response, 409, { error: '影片整理完成后即可开房。' });
     return true;
   }
+  if (item.remote) void ensureQuarkDialogue(item.id);
   try {
     const mcpResumePrompt = resume && body.includeMcpResumePrompt === true && localLibraryRequest(request) && !automaticViewingEnabled()
       ? { template: getMcpResumePromptSettings(database).template, intervalSeconds: getViewingSettings(database).intervalSeconds }
@@ -1622,6 +2015,37 @@ if (request.method === 'POST' && pathname === '/api/rooms/open') {
     sendJson(response, 201, { room: publicSession(room), ...(mcpResumePrompt && { mcpResumePrompt }) });
   } catch (error) {
     sendJson(response, 409, { code: error.code, error: error.message });
+  }
+  return true;
+}
+
+const evidenceFrameMatch = /^\/api\/rooms\/([a-f0-9-]{36})\/evidence-frame$/.exec(pathname);
+if (request.method === 'POST' && evidenceFrameMatch) {
+  if (!localLibraryRequest(request)) {
+    sendJson(response, 403, { error: '请在本机影院提交画面截图。' });
+    return true;
+  }
+  const room = getSession(database, evidenceFrameMatch[1]);
+  if (!room || room.status !== 'active') {
+    sendJson(response, 409, { code: 'ROOM_UNAVAILABLE', error: '房间未开启，无法保存画面截图。' });
+    return true;
+  }
+  try {
+    const body = await readJsonBody(request, 512 * 1024);
+    const mediaTimeMs = readIntegerValue(body.mediaTimeMs, 'mediaTimeMs', 0, { max: 24 * 3600 * 1000 });
+    const image = typeof body.image === 'string' ? body.image : '';
+    const match = /^data:(image\/(?:jpeg|webp|png));base64,([A-Za-z0-9+/=]+)$/.exec(image);
+    if (!match) throw new Error('画面截图格式无效。');
+    if (match[2].length > 480 * 1024) throw new Error('画面截图过大。');
+    recordRoomEvidenceFrame(room.id, {
+      mediaTimeMs,
+      data: match[2],
+      mimeType: match[1],
+      capturedAt: new Date().toISOString()
+    });
+    sendJson(response, 200, { ok: true });
+  } catch (error) {
+    sendJson(response, 400, { error: error.message });
   }
   return true;
 }
@@ -1691,6 +2115,7 @@ if (request.method === 'POST' && endRoomMatch) {
     const room = endSession(database, endRoomMatch[1], {
       lastPositionMs: body.mediaTimeMs === undefined ? undefined : Number(body.mediaTimeMs) || 0
     });
+    roomEvidenceFrames.delete(room.id);
     aiActivity.refreshOnlineStatus();
     codexScreening.reconcile();
     chatScreening?.reconcile();
@@ -2052,7 +2477,8 @@ if (request.method === 'POST' && (aiTickMatch || managedAiTick)) {
   const notebookEventId = readIntegerValue(cursors.notebookEventId, 'cursors.notebookEventId', 0);
   const notebookChanges = messagesOnly ? { events: [] } : readNotebookChanges(database, room.id, notebookEventId, 40);
   const canReadPackage = packageCanBeRead(item.aiPackage);
-  if (!messagesOnly && !canReadPackage && !notebookChanges.events.length) {
+  const remoteTextOnly = Boolean(item.remote && !canReadPackage);
+  if (!messagesOnly && !canReadPackage && !remoteTextOnly && !notebookChanges.events.length) {
     sendJson(response, 409, {
       code: 'AI_PACKAGE_INCOMPLETE',
       error: 'The AI package is not ready for this room.',
@@ -2088,9 +2514,38 @@ if (request.method === 'POST' && (aiTickMatch || managedAiTick)) {
       afterSequence: observationSequence,
       limit: maxLiveObservations + 1
     });
+    let remoteDialogueCues = [];
+    if (remoteTextOnly) {
+      const cached = await quarkDialogueStore.read(item.id).catch(() => null);
+      if (cached?.status === 'ready') {
+        quarkDialogueStatus.set(item.id, 'ready');
+        remoteDialogueCues = cuesInRange(cached.cues, fromMs, playheadMs);
+      } else if (!cached) {
+        if (!quarkDialogueJobs.has(item.id) && quarkDialogueStatus.get(item.id) !== 'failed') {
+          void ensureQuarkDialogue(item.id);
+        }
+      } else {
+        quarkDialogueStatus.set(item.id, 'empty');
+      }
+    }
+    const remoteSegments = remoteTextOnly && remoteDialogueCues.length ? [{
+      id: 'remote-dialogue-' + fromMs,
+      fromMs,
+      toMs: Math.max(playheadMs, fromMs + 1),
+      entries: remoteDialogueCues.map((cue, index) => ({
+        id: `remote-dialogue-${cue.fromMs}-${index}`,
+        type: 'dialogue',
+        fromMs: cue.fromMs,
+        toMs: cue.toMs,
+        availableAtMs: cue.fromMs,
+        text: cue.text
+      }))
+    }] : [];
     // Notebook revisions are available even in an explicitly incomplete room.
-    let window = { packageVersion: 3, nextCursorMs: fromMs, revealThroughMs: fromMs,
-      segments: [], pendingAudioRanges: [], awaitingPreparation: !messagesOnly };
+    let window = { packageVersion: 3,
+      nextCursorMs: remoteTextOnly ? Math.max(fromMs, playheadMs) : fromMs,
+      revealThroughMs: remoteTextOnly ? Math.max(fromMs, playheadMs) : fromMs,
+      segments: remoteSegments, pendingAudioRanges: [], awaitingPreparation: !messagesOnly && !remoteTextOnly };
     for (let attempt = 0; !messagesOnly && canReadPackage && attempt < 12; attempt += 1) {
       signal.throwIfAborted();
       window = await readObservationTrackWindow(item.packagePath, {
@@ -2126,7 +2581,7 @@ if (request.method === 'POST' && (aiTickMatch || managedAiTick)) {
     const tick = buildCinemaTick({
       room,
       window,
-      messages: messagesOnly || canReadPackage ? messageRows.slice(0, maxMessages) : [],
+      messages: messagesOnly || canReadPackage || remoteTextOnly ? messageRows.slice(0, maxMessages) : [],
       includeMessageIds: managedAiTick,
       consumerIdentity,
       consumerName,
@@ -2320,6 +2775,10 @@ if (request.method === 'POST' && analyzeObservationsMatch) {
     sendJson(response, 404, { code: 'MEDIA_NOT_FOUND', error: 'The room film is no longer in the media folder.' });
     return true;
   }
+  if (item.remote) {
+    sendJson(response, 409, { code: 'REMOTE_SOURCE_UNSUPPORTED', error: '夸克在线片源暂不支持现场画面分析。' });
+    return true;
+  }
   const body = await readJsonBody(request);
   try {
     const result = await analyzeObservationSegment(ROOT, {
@@ -2353,6 +2812,10 @@ if (subtitles && (subtitles[2] ? request.method === 'POST' : request.method === 
   const item = mediaById.get(subtitles[1]);
   if (!item) { sendJson(response,404,{error:'影片已不在片库。'}); return true; }
   const operation = subtitles[2];
+  if (item.remote) {
+    sendJson(response, 409, { error: '夸克在线片源暂不支持本地字幕管理。' });
+    return true;
+  }
   try {
     if (operation) {
       if (!localLibraryRequest(request)) { sendJson(response,403,{error:'请在本机影院管理字幕。'}); return true; }
@@ -2400,6 +2863,10 @@ if (request.method === 'POST' && prepareMatch) {
     sendJson(response, 404, { error: 'Media not found. Rescan the folder and try again.' });
     return true;
   }
+  if (item.remote) {
+    sendJson(response, 409, { code: 'REMOTE_SOURCE_UNSUPPORTED', error: '夸克在线片源暂不支持检查播放/本地修复。' });
+    return true;
+  }
   const body = await readJsonBody(request);
   const job = startCompatibilityJob(item, {
     repairMode: body.repairMode ? String(body.repairMode) : 'safe'
@@ -2412,6 +2879,10 @@ const upgradeMatch = /^\/api\/media\/([a-f0-9]{24})\/upgrade-ai$/.exec(pathname)
 if (request.method === 'POST' && upgradeMatch) {
   const item = mediaById.get(upgradeMatch[1]);
   if (!item) { sendJson(response, 404, { error: 'Media not found. Rescan the folder.' }); return true; }
+  if (item.remote) {
+    sendJson(response, 409, { code: 'REMOTE_SOURCE_UNSUPPORTED', error: '夸克在线片源暂不支持升级观影包。' });
+    return true;
+  }
   const body = await readJsonBody(request);
   await refreshAiPackage(item, { signal });
   if (!item.aiPackage?.needsStoryboardUpgrade) {
@@ -2437,6 +2908,10 @@ if (request.method === 'POST' && prepareAiMatch) {
     sendJson(response, 404, { error: 'Media not found. Rescan the folder and try again.' });
     return true;
   }
+  if (item.remote) {
+    sendJson(response, 409, { code: 'REMOTE_SOURCE_UNSUPPORTED', error: '夸克在线片源暂不支持准备本地观影包；望陪看会直接使用在线视频片段。' });
+    return true;
+  }
   const body = await readJsonBody(request);
   try {
     await refreshAiPackage(item, { signal });
@@ -2460,7 +2935,8 @@ if (request.method === 'POST' && prepareAiMatch) {
 
 const jobMatch = /^\/api\/jobs\/([a-f0-9-]{36})$/.exec(pathname);
 if (request.method === 'GET' && jobMatch) {
-  const job = compatibilityJobs.get(jobMatch[1]) || aiPreparationJobs.get(jobMatch[1]) || subtitleJobs.find(jobMatch[1]);
+  const job = compatibilityJobs.get(jobMatch[1]) || aiPreparationJobs.get(jobMatch[1])
+    || remoteDownloadJobs.get(jobMatch[1]) || subtitleJobs.find(jobMatch[1]);
   if (!job) {
     sendJson(response, 404, { error: 'Preparation job not found.' });
     return true;
@@ -2509,6 +2985,12 @@ await cleanup.recover();
 await recoverPackageUpgrades(AI_PACKAGES_ROOT);
 await rescanMedia();
 for (const item of mediaById.values()) {
+  if (item.remote) {
+    const cached = await quarkDialogueStore.read(item.id).catch(() => null);
+    if (cached) quarkDialogueStatus.set(item.id, cached.status === 'ready' ? 'ready' : 'empty');
+    else void ensureQuarkDialogue(item.id);
+    continue;
+  }
   await recoverPackageUpgrades(item.episodePath);
   await refreshAiPackage(item);
 }
@@ -2524,11 +3006,36 @@ companionService = createCompanionService({
   getRoom: id => getSession(database, id),
   getItem: id => mediaById.get(id),
   getMediaItems: () => [...mediaById.values()],
+  getRemoteSource: id => {
+    const source = quarkRemote.streamSource(id);
+    return source ? { streamUrl: source.streamUrl, headers: quarkUpstreamHeaders(source) } : null;
+  },
+  getCapturedFrames: roomId => getRoomEvidenceFrames(roomId),
   getProfileId: () => aiProfileSettings(database).selectedId,
   getOpeningMessage: id => getRoomOpeningMessage(database, id),
   baseUrl: () => companionBaseUrl,
   logger: console
 });
+
+async function notifyGatewayCinemaState(running) {
+  try {
+    const settings = getCompanionSettings(database);
+    if (!settings.gatewayToken) return;
+    const base = String(settings.gatewayUrl || '').replace(/\/+$/, '');
+    if (!base) return;
+    const root = base.endsWith('/v1') ? base.slice(0, -3) : base;
+    const response = await fetch(root + '/api/cinema/service-state', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + settings.gatewayToken },
+      body: JSON.stringify({ running }),
+      signal: AbortSignal.timeout(2000)
+    });
+    await response.text().catch(() => {});
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  } catch (error) {
+    if (running) console.warn('无法通知网关影院服务状态：' + (error?.message || String(error)));
+  }
+}
 
 const server = http.createServer(async (request, response) => {
   const controller = new AbortController();
@@ -2566,6 +3073,7 @@ server.listen(PORT, HOST, () => {
   codexScreening.start(url);
   chatScreening?.start(url);
   companionService?.start(url);
+  void notifyGatewayCinemaState(true);
   console.log('');
   console.log('Open Watch Cinema is ready.');
   console.log(`Open: ${url}`);
@@ -2586,8 +3094,10 @@ let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
+  console.log('Shutting down Open Watch Cinema...');
   clearInterval(catalogTimer);
   await Promise.all([codexScreening.close(), chatScreening?.close(), companionService?.close()]);
+  await notifyGatewayCinemaState(false);
   roomEvents.close();
   server.close(() => {
     aiActivity.close();

@@ -37,6 +37,13 @@ const activity = createActivityReporter({
 });
 const protocol = createMcpProtocol({ toolRegistry, watchSkillText,
   bindSelectedProfile: profileId ? () => session.bindSelectedProfile() : session.bindSelectedProfile, activity });
+// 影院服务未启动时不需要常驻网关子进程：直接退出，等影院启动后再由网关重新拉起。
+try {
+  await cinema.cinemaRequest('/api/health', { signal: AbortSignal.timeout(2000) });
+} catch (error) {
+  console.error('[open-watch-cinema-mcp] cinema unavailable at startup, exiting:', error?.message || String(error));
+  process.exit(0);
+}
 const input = startStdio(protocol);
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.once(signal, () => {

@@ -493,6 +493,21 @@ export function createFilmLibrary(mediaRoot, { aiPackagesRoot = null, isBusy = (
       if (!idPattern.test(id)) throw problem('影片 ID 无效。',400);
       return upload(filename,readable,{collection,title,relinkId:id});
     }),
+    adoptLocalFile:(id,filename,sourcePath,{collection='',title=null}={}) => serial(async () => {
+      if (!idPattern.test(id)) throw problem('影片 ID 无效。',400);
+      const tree=await discover();
+      if (tree.episodes.some(item=>item.meta.id===id)) throw problem('这部影片已经有本地片源了。');
+      const preferred=title==null ? parse(filename).name : checkedName(title);
+      let parent;
+      if (collection && !tree.collections.includes(collection)) {
+        collection.split('/').forEach(checkedName);
+        parent=root;
+      } else parent=collectionPath(collection,tree);
+      let stem=preferred;
+      for (let copy=2; await info(join(parent,stem)); copy++) stem=preferred+' ('+copy+')';
+      await ingest(sourcePath,parent,stem+extname(filename),id,{useLegacyAssets:false,isNew:false});
+      return snapshot();
+    }),
     importFile:(filename,readable,{collection='',mediaId=null}={}) => serial(() => upload(filename,readable,{collection,mediaId}))
   };
 }

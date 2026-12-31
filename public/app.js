@@ -159,6 +159,8 @@ const nowPlayingDuration = document.querySelector('#nowPlayingDuration');
 const nowPlayingSubtitles = document.querySelector('#nowPlayingSubtitles');
 const playerMessage = document.querySelector('#playerMessage');
 const fullscreenButton = document.querySelector('#fullscreenButton');
+const dockToggleButton = document.querySelector('#dockToggleButton');
+const dockCollapseButton = document.querySelector('#dockCollapseButton');
 const viewingSettingsButton = document.querySelector('#viewingSettingsButton');
 const viewingSettingsDialog = document.querySelector('#viewingSettingsDialog');
 const viewingSettingsForm = document.querySelector('#viewingSettingsForm');
@@ -169,6 +171,8 @@ const viewingSettingsClose = document.querySelector('#viewingSettingsClose');
 const viewingSettingsSave = document.querySelector('#viewingSettingsSave');
 const viewingSettingsFields = document.querySelector('#viewingSettingsFields');
 const viewingSettingsRetry = document.querySelector('#viewingSettingsRetry');
+const shutdownCinemaButton = document.querySelector('#shutdownCinemaButton');
+const shutdownCinemaStatus = document.querySelector('#shutdownCinemaStatus');
 const initialBufferSelect = document.querySelector('#initialBufferSelect');
 const filmProfile = document.querySelector('#filmProfile');
 const filmHeight = document.querySelector('#filmHeight');
@@ -1287,6 +1291,7 @@ function aiAudioStatus(item) {
 }
 
 function aiPreparationButtonState(item, includeAudio = true) {
+  if (item.remote) return { text: '在线片源', disabled: true };
   const audioReady = item.aiPackage?.audioTrack?.status === 'source_missing'
     || (item.aiPackage?.audioTrack?.status === 'ready' && item.aiPackage?.audioTrack?.model === 'Labbeti/conette');
   if (item.aiPreparationJobId) {
@@ -1399,6 +1404,12 @@ function updateAiPreparationCard(item) {
   if (!button || !note) return;
   const progressWrap = card.querySelector('.card-ai-progress');
   const hasProgressUi = Boolean(progressWrap?.dataset?.aiProgress);
+  if (item.remote) {
+    if (hasProgressUi) progressWrap.hidden = true;
+    note.textContent = '夸克网盘在线片源：可播放、续看和房间聊天；观影包与望陪看暂未接入。';
+    note.title = '';
+    return;
+  }
   const state = aiPreparationButtonState(item, viewingSettings?.includeAudio !== false);
   const pollError = aiPreparationPollErrors.get(item.id);
   button.textContent = pollError && item.aiPreparationJobId ? '刷新准备进度' : state.text;
@@ -1598,6 +1609,78 @@ function hideScreenActionsSoon() {
     }
   }, 260);
 }
+
+const DOCK_COLLAPSED_KEY = 'owc-fullscreen-dock-collapsed';
+let fullscreenDockCollapsed = false;
+try { fullscreenDockCollapsed = localStorage.getItem(DOCK_COLLAPSED_KEY) === '1'; } catch { /* storage may be unavailable */ }
+
+function applyFullscreenDockState() {
+  cinemaWorkspace.classList.toggle('dock-collapsed', fullscreenDockCollapsed);
+  dockToggleButton.setAttribute('aria-expanded', String(!fullscreenDockCollapsed));
+  const label = fullscreenDockCollapsed ? '展开底栏' : '收起底栏';
+  dockToggleButton.setAttribute('title', label);
+  dockToggleButton.setAttribute('aria-label', label);
+  const glyph = dockToggleButton.querySelector('span[aria-hidden="true"]');
+  if (glyph) glyph.textContent = fullscreenDockCollapsed ? '▴' : '▾';
+  if (dockCollapseButton) {
+    dockCollapseButton.setAttribute('title', label);
+    dockCollapseButton.setAttribute('aria-label', label);
+    const collapseGlyph = dockCollapseButton.querySelector('span[aria-hidden="true"]');
+    if (collapseGlyph) collapseGlyph.textContent = fullscreenDockCollapsed ? '▴' : '▾';
+  }
+}
+applyFullscreenDockState();
+
+function toggleFullscreenDock() {
+  fullscreenDockCollapsed = !fullscreenDockCollapsed;
+  try { localStorage.setItem(DOCK_COLLAPSED_KEY, fullscreenDockCollapsed ? '1' : '0'); } catch { /* ignore */ }
+  applyFullscreenDockState();
+  if (fullscreenDockCollapsed) hideScreenActionsSoon();
+  else showScreenActions();
+}
+dockToggleButton.addEventListener('click', toggleFullscreenDock);
+dockCollapseButton?.addEventListener('click', toggleFullscreenDock);
+
+// 在线片源的画面证据由浏览器抓当前视频帧，避免服务端/ffmpeg 远程解码抢带宽和 CPU。
+const evidenceCanvas = document.createElement('canvas');
+let evidenceCaptureBusy = false;
+
+async function captureRoomEvidenceFrame() {
+  if (evidenceCaptureBusy || !activeRoom || activeRoom.status !== 'active') return;
+  if (!roomIsWritable()) return;
+  const item = currentMedia();
+  if (!item?.remote || item.id !== activeRoom.mediaId) return;
+  if (videoPlayer.readyState < 2 || !videoPlayer.videoWidth || !videoPlayer.videoHeight) return;
+  try {
+    const scale = Math.min(1, 480 / videoPlayer.videoHeight);
+    const width = Math.max(2, Math.round(videoPlayer.videoWidth * scale));
+    const height = Math.max(2, Math.round(videoPlayer.videoHeight * scale));
+    evidenceCanvas.width = width;
+    evidenceCanvas.height = height;
+    const context = evidenceCanvas.getContext('2d');
+    if (!context) return;
+    context.drawImage(videoPlayer, 0, 0, width, height);
+    const image = evidenceCanvas.toDataURL('image/jpeg', 0.72);
+    const mediaTimeMs = Math.max(0, Math.round((Number(videoPlayer.currentTime) || 0) * 1000));
+    evidenceCaptureBusy = true;
+    await fetchJson(`/api/rooms/${encodeURIComponent(activeRoom.id)}/evidence-frame`, {
+      method: 'POST', body: JSON.stringify({ mediaTimeMs, image })
+    });
+  } catch {
+    /* 截图只是陪看证据，失败不影响播放 */
+  } finally {
+    evidenceCaptureBusy = false;
+  }
+}
+
+setInterval(() => {
+  if (activeRoom?.status === 'active' && currentMedia()?.remote) void captureRoomEvidenceFrame();
+}, 8000);
+videoPlayer.addEventListener('seeked', () => {
+  if (activeRoom?.status === 'active' && currentMedia()?.remote) {
+    setTimeout(() => void captureRoomEvidenceFrame(), 120);
+  }
+});
 
 function setSidebarOpen(open) {
   sidebarOpen = open;
@@ -2482,6 +2565,130 @@ function deleteMedia(item) {
   }).catch(error => setPlayerNotice(error.message, true));
 }
 
+async function removeRemoteMedia(item) {
+  if (!window.confirm(`从片库移除《${item.title}》这个夸克在线片源？房间、聊天和小本本记录会保留。`)) return;
+  try {
+    await fetchJson('/api/quark/remote/' + encodeURIComponent(item.id), { method: 'DELETE' });
+    await refreshLibrary();
+    await refreshRooms({ restoreActive: false });
+  } catch (error) {
+    setPlayerNotice(error.message, true);
+  }
+}
+
+function remoteDialogueStatusLabel(status) {
+  if (status === 'ready') return '已就绪';
+  if (status === 'extracting') return '提取中';
+  if (status === 'failed') return '提取失败（重新同步夸克页面可重试）';
+  if (status === 'empty') return '未找到内封字幕';
+  return '待提取';
+}
+
+const remoteDownloadPolling = new Set();
+
+function applyRemoteModeUI({ lightButton, packageButton, stopButton }, mode, job = null) {
+  const light = mode === 'light';
+  const pkg = mode === 'package';
+  lightButton.classList.toggle('is-selected', light);
+  lightButton.setAttribute('aria-pressed', String(light));
+  packageButton.classList.toggle('is-selected', pkg);
+  packageButton.setAttribute('aria-pressed', String(pkg));
+  const active = Boolean(job);
+  lightButton.disabled = active;
+  packageButton.disabled = false;
+  stopButton.hidden = !active;
+  stopButton.disabled = Boolean(job?.cancelRequested);
+  stopButton.textContent = job?.cancelRequested ? '正在停止…' : '停止下载';
+}
+
+async function pollRemoteDownload(jobId, item, controls, statusNode) {
+  if (remoteDownloadPolling.has(jobId)) return;
+  remoteDownloadPolling.add(jobId);
+  const { lightButton, packageButton, stopButton } = controls;
+  try {
+    for (;;) {
+      const { job } = await fetchJson('/api/jobs/' + encodeURIComponent(jobId));
+      if (job.status === 'queued' || job.status === 'processing') {
+        const percent = Number.isFinite(job.progress) ? Math.round(job.progress) : null;
+        packageButton.dataset.downloadJobId = jobId;
+        applyRemoteModeUI(controls, 'package', job);
+        statusNode.classList.remove('error');
+        statusNode.textContent = `当前模式：观影包模式 · ${job.stage || '下载中'}${percent !== null ? ' ' + percent + '%' : ''}`
+          + (job.totalBytes ? `（${formatBytes(job.bytes || 0)} / ${formatBytes(job.totalBytes)}）` : '');
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        continue;
+      }
+      if (job.status === 'done') {
+        delete packageButton.dataset.downloadJobId;
+        applyRemoteModeUI(controls, 'light');
+        statusNode.classList.remove('error');
+        statusNode.textContent = job.message || '已转为本地片源。';
+        setPlayerNotice('下载完成，已转为本地片源；点「准备观影包」即可。');
+        await refreshLibrary();
+        await refreshRooms({ restoreActive: false });
+        return;
+      }
+      if (job.status === 'cancelled') {
+        delete packageButton.dataset.downloadJobId;
+        applyRemoteModeUI(controls, 'light');
+        statusNode.classList.remove('error');
+        statusNode.textContent = '当前模式：轻量模式 · 已停止下载。';
+        setPlayerNotice('已停止下载。');
+        await refreshLibrary();
+        return;
+      }
+      delete packageButton.dataset.downloadJobId;
+      throw new Error(job.error || '下载失败');
+    }
+  } finally {
+    remoteDownloadPolling.delete(jobId);
+  }
+}
+
+async function startRemoteDownload(item, controls, statusNode) {
+  const { lightButton, packageButton, stopButton } = controls;
+  if (packageButton.dataset.downloadJobId) return;
+  applyRemoteModeUI(controls, 'package');
+  stopButton.hidden = false;
+  stopButton.disabled = true;
+  statusNode.classList.remove('error');
+  statusNode.textContent = '当前模式：观影包模式 · 正在请求下载夸克片源…';
+  try {
+    const payload = await fetchJson(`/api/quark/${encodeURIComponent(item.id)}/download`, {
+      method: 'POST', body: JSON.stringify({})
+    });
+    packageButton.dataset.downloadJobId = payload.job.id;
+    applyRemoteModeUI(controls, 'package', payload.job);
+    await pollRemoteDownload(payload.job.id, item, controls, statusNode);
+  } catch (error) {
+    delete packageButton.dataset.downloadJobId;
+    applyRemoteModeUI(controls, 'light');
+    statusNode.classList.add('error');
+    statusNode.textContent = '当前模式：轻量模式 · 下载失败：' + error.message;
+    setPlayerNotice(error.message, true);
+  }
+}
+
+async function cancelRemoteDownload(item, controls, statusNode) {
+  const { packageButton, stopButton } = controls;
+  if (stopButton.disabled || !packageButton.dataset.downloadJobId) return;
+  stopButton.disabled = true;
+  stopButton.textContent = '正在停止…';
+  statusNode.classList.remove('error');
+  statusNode.textContent = '当前模式：观影包模式 · 正在停止下载，删除未完成的临时文件…';
+  try {
+    await fetchJson(`/api/quark/${encodeURIComponent(item.id)}/download/cancel`, {
+      method: 'POST', body: JSON.stringify({})
+    });
+  } catch (error) {
+    stopButton.disabled = false;
+    stopButton.textContent = '停止下载';
+    statusNode.classList.add('error');
+    statusNode.textContent = '停止下载失败：' + error.message;
+    setPlayerNotice(error.message, true);
+  }
+}
+
 function paintSubtitleJobStatus(status, job, offline = false) {
   status.textContent = subtitleJobSummary(job, offline);
   status.hidden = !status.textContent;
@@ -2556,7 +2763,7 @@ function renderMedia(items) {
 
     const details = document.createElement('small');
     const codecs = [item.videoCodec, item.audioCodec].filter(Boolean).join(' + ');
-    details.textContent = `${item.extension.replace('.', '').toUpperCase()} · ${formatBytes(item.size)}${codecs ? ` · ${codecs.toUpperCase()}` : ''}`;
+    details.textContent = `${item.extension.replace('.', '').toUpperCase()} · ${formatBytes(item.size)}${codecs ? ` · ${codecs.toUpperCase()}` : ''}${item.remote ? ' · 夸克在线' : ''}`;
 
     const badge = document.createElement('span');
     badge.className = `compatibility-badge status-${compatibilityBadgeStatus(item)}`;
@@ -2571,14 +2778,14 @@ function renderMedia(items) {
     const deleteButton = document.createElement('button');
     deleteButton.type = 'button';
     deleteButton.className = 'media-delete-button';
-    deleteButton.setAttribute('aria-label', `为《${item.title}》释放空间`);
-    deleteButton.title = '释放空间';
+    deleteButton.setAttribute('aria-label', item.remote ? `从片库移除《${item.title}》这个在线片源` : `为《${item.title}》释放空间`);
+    deleteButton.title = item.remote ? '移除在线片源' : '释放空间';
     deleteButton.textContent = '×';
-    deleteButton.addEventListener('click', () => deleteMedia(item));
+    deleteButton.addEventListener('click', () => item.remote ? removeRemoteMedia(item) : deleteMedia(item));
 
     const header = document.createElement('div');
     header.className = 'film-card-header';
-    const tools = shelf.controls(item);
+    const tools = item.remote ? document.createElement('span') : shelf.controls(item);
     header.append(playButton, tools);
     card.append(header, deleteButton);
 
@@ -2617,14 +2824,57 @@ function renderMedia(items) {
       actionButtons.append(readyButton, prepareButton);
     }
 
-    const aiButton = document.createElement('button');
-    aiButton.type = 'button';
-    aiButton.className = 'prepare-button ai-prepare-button';
-    const aiButtonState = aiPreparationButtonState(item, viewingSettings?.includeAudio !== false);
-    aiButton.textContent = aiButtonState.text;
-    aiButton.disabled = aiButtonState.disabled;
-    aiButton.addEventListener('click', () => prepareAiMedia(item, aiButton, statusText));
-    actionButtons.append(aiButton);
+    let remoteControls = null;
+    let remotePackageButton = null;
+    if (item.remote) {
+      const modeRow = document.createElement('div');
+      modeRow.className = 'remote-mode-row';
+      modeRow.setAttribute('role', 'group');
+      modeRow.setAttribute('aria-label', '在线片源模式');
+      const lightButton = document.createElement('button');
+      lightButton.type = 'button';
+      lightButton.className = 'prepare-button remote-mode-button';
+      lightButton.textContent = '轻量模式';
+      lightButton.title = '在线播放，按需抓画面和对白，不下载整部电影';
+      const packageButton = document.createElement('button');
+      packageButton.type = 'button';
+      packageButton.className = 'prepare-button remote-mode-button';
+      packageButton.textContent = '观影包模式';
+      packageButton.title = '下载夸克片源到本地，转为本地影片后准备完整观影包（含对白、分镜）';
+      const stopButton = document.createElement('button');
+      stopButton.type = 'button';
+      stopButton.className = 'prepare-button remote-stop-button';
+      stopButton.textContent = '停止下载';
+      stopButton.hidden = true;
+      remotePackageButton = packageButton;
+      remoteControls = { lightButton, packageButton, stopButton };
+      applyRemoteModeUI(remoteControls, 'light');
+      lightButton.addEventListener('click', () => {
+        if (packageButton.dataset.downloadJobId) {
+          setPlayerNotice('观影包模式正在下载，先点「停止下载」再切回轻量模式。');
+        } else {
+          setPlayerNotice('当前是轻量模式：不下载电影本体，按需抓画面和对白。');
+        }
+      });
+      packageButton.addEventListener('click', () => {
+        if (packageButton.dataset.downloadJobId) return;
+        void startRemoteDownload(item, remoteControls, aiStatus);
+      });
+      stopButton.addEventListener('click', () => {
+        void cancelRemoteDownload(item, remoteControls, aiStatus);
+      });
+      modeRow.append(lightButton, packageButton, stopButton);
+      actionButtons.append(modeRow);
+    } else {
+      const aiButton = document.createElement('button');
+      aiButton.type = 'button';
+      aiButton.className = 'prepare-button ai-prepare-button';
+      const aiButtonState = aiPreparationButtonState(item, viewingSettings?.includeAudio !== false);
+      aiButton.textContent = aiButtonState.text;
+      aiButton.disabled = aiButtonState.disabled;
+      aiButton.addEventListener('click', () => prepareAiMedia(item, aiButton, statusText));
+      actionButtons.append(aiButton);
+    }
 
     const aiProgress = document.createElement('div');
     aiProgress.className = 'card-ai-progress';
@@ -2651,6 +2901,11 @@ function renderMedia(items) {
 
     const aiStatus = document.createElement('p');
     aiStatus.className = 'ai-package-note';
+    if (item.remote) {
+      const dialogueStatus = item.remote.dialogueStatus;
+      aiStatus.textContent = `当前模式：轻量模式 · 在线播放 + 按需画面/对白（对白文本：${remoteDialogueStatusLabel(dialogueStatus)}）。`
+        + '点「观影包模式」会把片源下载到本地并转为本地影片，之后可准备完整观影包。';
+    }
 
     const subtitleStatus = document.createElement('p');
     subtitleStatus.className = 'compatibility-note film-subtitle-job';
@@ -2659,7 +2914,23 @@ function renderMedia(items) {
     card.append(actionArea);
 
     mediaGrid.append(card);
-    updateAiPreparationCard(item);
+    if (item.remote) {
+      if (item.remote.downloadJob?.id && remoteControls) {
+        remotePackageButton.dataset.downloadJobId = item.remote.downloadJob.id;
+        applyRemoteModeUI(remoteControls, 'package', item.remote.downloadJob);
+        const percent = Number.isFinite(item.remote.downloadJob.progress) ? Math.round(item.remote.downloadJob.progress) : null;
+        aiStatus.textContent = `当前模式：观影包模式 · ${item.remote.downloadJob.stage || '下载中'}${percent !== null ? ' ' + percent + '%' : ''}`;
+        void pollRemoteDownload(item.remote.downloadJob.id, item, remoteControls, aiStatus)
+          .catch((error) => {
+            delete remotePackageButton.dataset.downloadJobId;
+            applyRemoteModeUI(remoteControls, 'light');
+            aiStatus.classList.add('error');
+            aiStatus.textContent = '当前模式：轻量模式 · 下载失败：' + error.message;
+          });
+      }
+    } else {
+      updateAiPreparationCard(item);
+    }
   });
 
   applyMediaFilter();
@@ -3379,6 +3650,19 @@ for (const button of viewingSettingsDialog.querySelectorAll('[data-settings-page
 }
 viewingSettingsRetry.addEventListener('click', () => { void loadViewingCadence().catch(() => {}); });
 viewingSettingsClose.addEventListener('click', () => viewingSettingsDialog.close());
+shutdownCinemaButton?.addEventListener('click', async () => {
+  if (!window.confirm('确定要关闭影院服务吗？关闭后需要重新启动影院才能继续使用。')) return;
+  shutdownCinemaButton.disabled = true;
+  shutdownCinemaStatus.textContent = '正在关闭影院服务…';
+  try {
+    await fetchJson('/api/system/shutdown', { method: 'POST' });
+    shutdownCinemaStatus.textContent = '影院服务已关闭，可以关闭此页面。';
+    setPlayerNotice('影院服务已关闭，可以关闭此页面。');
+  } catch (error) {
+    shutdownCinemaButton.disabled = false;
+    shutdownCinemaStatus.textContent = '关闭失败：' + (error?.message || String(error));
+  }
+});
 
 viewingSettingsForm.addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -3519,6 +3803,7 @@ document.addEventListener('fullscreenchange', () => {
   const active = document.fullscreenElement === cinemaWorkspace;
   fullscreenButton.setAttribute('title', active ? '退出全屏' : '影院全屏');
   fullscreenButton.setAttribute('aria-label', active ? '退出全屏' : '影院全屏');
+  applyFullscreenDockState();
   showScreenActions();
 });
 

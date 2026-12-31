@@ -4,3 +4,5 @@ export { prepareMediaPlayback, probeMedia } from './media-compatibility.mjs';
 export { createMediaId, readAiPackage, scanMediaDirectory } from './media-library.mjs';
 export { assessDialogueSource, extractSubtitleStreams, subtitleBundleDirectory } from './media-subtitles.mjs';
 export { createFilmLibrary } from './film-library.mjs';
+export { createQuarkRemoteLibrary } from './quark-remote.mjs';
+export { extractQuarkSubtitles, cuesInRange } from './quark-subtitles.mjs';

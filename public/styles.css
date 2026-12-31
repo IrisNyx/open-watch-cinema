@@ -3627,6 +3627,52 @@ button.icon-tool-button,
   flex-basis: 100%;
 }
 
+.remote-mode-row {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.remote-mode-row .prepare-button {
+  flex: 1 1 38%;
+  min-height: 34px;
+  border: 1px solid rgba(112, 145, 168, 0.38);
+  background: rgba(10, 24, 38, 0.55);
+  color: #9fb6c8;
+  font-weight: 500;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.remote-mode-row .remote-mode-button.is-selected {
+  border-color: rgba(146, 220, 246, 0.95);
+  background: linear-gradient(180deg, rgba(142, 213, 238, 0.95), rgba(88, 161, 192, 0.92));
+  color: #04121d;
+  font-weight: 750;
+  box-shadow: 0 0 0 1px rgba(170, 234, 255, 0.38), 0 4px 14px rgba(64, 170, 214, 0.25);
+}
+
+.remote-mode-row .remote-mode-button.is-selected::before {
+  content: '✓ ';
+  font-weight: 850;
+}
+
+.remote-mode-row .remote-mode-button.is-selected:hover:not(:disabled) {
+  background: linear-gradient(180deg, rgba(166, 229, 249, 0.98), rgba(102, 177, 207, 0.96));
+}
+
+.remote-mode-row .remote-stop-button {
+  flex: 1 1 30%;
+  border-color: rgba(230, 150, 142, 0.55);
+  color: #f1c8c2;
+  background: rgba(64, 24, 24, 0.28);
+}
+
+.remote-mode-row .remote-stop-button:hover:not(:disabled) {
+  border-color: rgba(245, 170, 160, 0.8);
+  background: rgba(100, 34, 34, 0.4);
+}
+
 .media-action-buttons .prepare-button {
   min-width: 0;
   min-height: 32px;
@@ -5140,9 +5186,76 @@ footer::before {
 }
 
 .cinema-workspace:fullscreen .screen-frame {
+  display: flex;
+  flex-direction: column;
   min-height: 0;
   flex: 1 1 auto;
   aspect-ratio: auto;
+}
+
+.cinema-workspace:fullscreen .screen-frame #videoPlayer {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+}
+
+/* Fullscreen controls sit under the picture instead of covering subtitles. */
+.cinema-workspace:fullscreen #playbackControls {
+  position: relative;
+  inset: auto;
+  flex: 0 0 auto;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  max-height: 0;
+  margin: 0 2%;
+  padding-top: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease, max-height 180ms ease, margin 180ms ease, padding 180ms ease;
+}
+
+.cinema-workspace:fullscreen .player-shell.controls-visible #playbackControls,
+.cinema-workspace:fullscreen #playbackControls:is(.paused, :hover, :focus-within) {
+  max-height: 180px;
+  margin: 0 2% 10px;
+  padding-top: 3px;
+  padding-bottom: 10px;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.cinema-workspace:not(:fullscreen) .dock-toggle-button,
+.cinema-workspace:not(:fullscreen) .dock-collapse-button {
+  display: none;
+}
+
+.cinema-workspace .dock-collapse-button {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+  padding: 0;
+  border: 1px solid rgba(176, 208, 236, 0.2);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--silver-muted, #9fb6c8);
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+
+.cinema-workspace .dock-collapse-button:hover {
+  background: rgba(140, 192, 232, 0.16);
+  color: #e4eff8;
+}
+
+.cinema-workspace:fullscreen.dock-collapsed .danmaku-dock {
+  display: none;
 }
 
 .cinema-workspace:fullscreen .now-playing-row {

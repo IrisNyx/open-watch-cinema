@@ -64,6 +64,9 @@
               <button class="screen-action-button viewing-settings-button" id="viewingSettingsButton" type="button" title="影院设置" aria-label="影院设置" aria-haspopup="dialog" aria-controls="viewingSettingsDialog">
                 <span aria-hidden="true">⚙</span>
               </button>
+              <button class="screen-action-button dock-toggle-button" id="dockToggleButton" type="button" title="收起底栏" aria-label="收起底栏" aria-expanded="true" aria-controls="danmakuDock">
+                <span aria-hidden="true">▾</span>
+              </button>
               <button class="screen-action-button fullscreen-button" id="fullscreenButton" type="button" title="影院全屏" aria-label="影院全屏">
                 <span aria-hidden="true">⛶</span>
               </button>
@@ -145,6 +148,9 @@
             </form>
             <button class="room-button danger end-room-button" id="endRoomButton" type="button" hidden title="结束本次观影房间，保留聊天记录">结束房间</button>
             <span class="dock-note" id="dockNote">需要陪伴时，再开启房间。</span>
+            <button class="dock-collapse-button" id="dockCollapseButton" type="button" title="收起底栏" aria-label="收起底栏" aria-controls="danmakuDock">
+              <span aria-hidden="true">▾</span>
+            </button>
           </div>
         </div>
       </section>
@@ -1035,6 +1041,7 @@
                   <p>2. 在「名字与档案」里选好 AI 同伴的档案；在影片卡上准备好观影包。</p>
                   <p>3. 回到这里填网关地址和 token，勾选「启用观影同伴」并保存。</p>
                   <p>4. 开房播放即可。房间里的普通留言会立刻触发一轮回复；中途关掉「启用观影同伴」即可停用。详细步骤和排错见使用说明。</p>
+                  <p>5. 用夸克网盘在线看：在 Chrome 安装 <a href="/quark-cinema-bridge.user.js">夸克桥接脚本</a>，打开夸克播放页后会同步到片库。影片卡上可选「轻量模式」（在线播放 + 按需画面/对白 + MiniMax 说明）或「观影包模式」（下载为本地片源后准备完整观影包）；设置与限制见 <a href="/quark-bridge-guide.md" target="_blank" rel="noopener">夸克在线片源说明</a>。</p>
                 </div>
               </details>
             </div>
@@ -1052,6 +1059,14 @@
         <article id="viewingGuideContent" class="settings-card"></article>
         <p id="viewingGuideStatus" role="status"></p>
         <button type="button" id="viewingGuideRetry" class="room-button" hidden>重新读取指南</button>
+        <section class="settings-section settings-card" aria-labelledby="cinemaServiceHeading">
+          <h3 id="cinemaServiceHeading">影院服务</h3>
+          <p>关闭后网页会断开，需要重新启动影院才能继续观看。已保存的片库、房间和小本本不会丢失。</p>
+          <div class="settings-actions">
+            <button type="button" id="shutdownCinemaButton" class="room-button danger">关闭影院服务</button>
+          </div>
+          <p id="shutdownCinemaStatus" class="settings-feedback" role="status"></p>
+        </section>
       </section>
     </dialog>
 

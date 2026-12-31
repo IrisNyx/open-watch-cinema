@@ -6,6 +6,13 @@ function endpointFor(baseUrl) {
   return trimmed.endsWith('/v1') ? trimmed + '/chat/completions' : trimmed + '/v1/chat/completions';
 }
 
+function writebackEndpointFor(baseUrl) {
+  const trimmed = String(baseUrl || '').replace(/\/+$/, '');
+  if (!trimmed) throw new Error('未配置网关地址。');
+  const root = trimmed.endsWith('/v1') ? trimmed.slice(0, -3) : trimmed;
+  return root + '/api/cinema/writeback';
+}
+
 function messageText(content) {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
@@ -54,6 +61,38 @@ export async function gatewayChat({
     throw new Error('网关响应里没有 choices[0].message。');
   }
   return { message, text: messageText(message.content), finishReason: payload?.choices?.[0]?.finish_reason ?? '' };
+}
+
+// 把关房观影回执写回网关主 session（影院专用的 /api/cinema/writeback，按 roomId 幂等）。
+export async function cinemaWriteback({
+  baseUrl, token, sessionId, roomId, content,
+  timeoutMs = 30000, signal, fetchImpl = globalThis.fetch
+}) {
+  if (!token) throw new Error('未配置网关 token（请先在影院设置里填写观影同伴的网关 token）。');
+  if (!roomId) throw new Error('缺少房间 ID，无法写回主 session。');
+  if (!String(content || '').trim()) throw new Error('写回内容不能为空。');
+  const headers = { 'content-type': 'application/json', authorization: 'Bearer ' + token };
+  if (sessionId) headers['x-session-id'] = sessionId;
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  let response;
+  try {
+    response = await fetchImpl(writebackEndpointFor(baseUrl), {
+      method: 'POST', headers, body: JSON.stringify({ roomId, content }), signal: requestSignal
+    });
+  } catch (error) {
+    if (timeout.aborted) throw new Error('网关写回请求超时。');
+    throw error;
+  }
+  const raw = await response.text();
+  if (!response.ok) {
+    throw new Error(`网关写回返回 HTTP ${response.status}：${raw.slice(0, 500)}`);
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new Error('网关写回返回了无效 JSON：' + raw.slice(0, 200));
+  }
 }
 
 export function toOpenAITools(definitions, allowedNames) {
