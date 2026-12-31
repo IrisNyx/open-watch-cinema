@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { request as httpRequest } from 'node:http';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { crc32, deflateRawSync } from 'node:zlib';
@@ -51,8 +52,9 @@ function zip(entries) {
   return Buffer.concat([...files, ...directory, end]);
 }
 
-async function cinema(t) {
+async function cinema(t, { remoteAccess } = {}) {
   const data = await mkdtemp(join(tmpdir(), 'owc-theme-'));
+  if (remoteAccess) await writeFile(join(data, 'remote-access.json'), JSON.stringify(remoteAccess));
   const server = spawn(process.execPath, ['server.mjs'], {
     cwd: root, stdio: ['ignore', 'pipe', 'inherit'],
     env: { ...process.env, PORT: '0', OPEN_BROWSER: '0', LOCAL_DATA_ROOT: data, OWC_THEME_STORE_DIR: join(data, 'store') }
@@ -259,4 +261,70 @@ test('install one, add later without switching, remove and reinstall, then switc
   assert.equal((await fetch(url + '/themes/custom/moonlit-cinema/theme.css')).status, 200);
   assert.equal((await (await remove(moon.card.id)).json()).activeThemeId, 'default');
   assert.equal((await list()).firstRun, false);
+});
+
+
+function remoteRequest(baseUrl, path, { method = 'GET', headers = {}, body } = {}) {
+  const target = new URL(path, baseUrl);
+  const payload = body === undefined ? null : JSON.stringify(body);
+  return new Promise((resolve, reject) => {
+    const outgoing = httpRequest({
+      hostname: target.hostname, port: target.port, path: target.pathname + target.search, method,
+      headers: {
+        host: 'cinema.test',
+        ...(payload !== null ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) } : {}),
+        ...headers
+      }
+    }, response => {
+      const chunks = [];
+      response.on('data', chunk => chunks.push(chunk));
+      response.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        let json;
+        try { json = JSON.parse(text); } catch { /* HTML pages and empty responses */ }
+        resolve({ status: response.statusCode, headers: response.headers, text, json });
+      });
+    });
+    outgoing.on('error', reject);
+    if (payload !== null) outgoing.write(payload);
+    outgoing.end();
+  });
+}
+
+test('authenticated remote viewers render and switch installed skins without local admin rights', async t => {
+  const remoteAccess = {
+    enabled: true, publicOrigin: 'https://cinema.test',
+    accessToken: 'remote-theme-token', cookieSecret: 'remote-theme-cookie-secret'
+  };
+  const { url, upload, list } = await cinema(t, { remoteAccess });
+  assert.equal((await upload(pack())).status, 201);
+  const anonymousApi = await remoteRequest(url, '/api/themes');
+  assert.equal(anonymousApi.status, 401);
+  const anonymousAsset = await remoteRequest(url, '/themes/custom/moon/theme.css');
+  assert.equal(anonymousAsset.status, 302);
+  const login = await remoteRequest(url, '/api/remote/login', { method: 'POST', body: { token: remoteAccess.accessToken } });
+  assert.equal(login.status, 200);
+  const setCookie = Array.isArray(login.headers['set-cookie']) ? login.headers['set-cookie'][0] : login.headers['set-cookie'];
+  const cookie = setCookie.split(';')[0];
+  const authed = (path, options = {}) => remoteRequest(url, path, {
+    ...options,
+    headers: { cookie, origin: 'https://cinema.test', ...(options.headers || {}) }
+  });
+  const themeState = await authed('/api/themes');
+  assert.equal(themeState.status, 200);
+  assert.equal(themeState.json.activeThemeId, 'moon');
+  assert.ok(themeState.json.themes.some(theme => theme.id === 'moon'));
+  const css = await authed('/themes/custom/moon/theme.css');
+  assert.equal(css.status, 200);
+  assert.equal(css.text, sheet);
+  const selected = await authed('/api/themes/select', { method: 'POST', body: { id: 'default' } });
+  assert.equal(selected.status, 200);
+  assert.equal(selected.json.activeThemeId, 'default');
+  assert.equal((await list()).activeThemeId, 'default');
+  assert.equal((await authed('/api/themes/catalog')).status, 200);
+  assert.equal((await authed('/api/themes/catalog/refresh')).status, 403);
+  assert.equal((await authed('/api/themes/upload', { method: 'POST', body: { files: [] } })).status, 403);
+  assert.equal((await authed('/api/themes/install', { method: 'POST', body: { id: 'moonlit-cinema', sha256: '0'.repeat(64) } })).status, 403);
+  assert.equal((await authed('/api/themes/moon', { method: 'DELETE' })).status, 403);
+  assert.equal((await list()).themes.some(theme => theme.id === 'moon'), true);
 });

@@ -49,7 +49,7 @@ async function readPack(root, id, builtin, asset) {
   return { theme, content: files.get(asset) };
 }
 
-export function createThemeRoutes({ publicRoot, dataRoot, sendJson, readJsonBody, localLibraryRequest, changed, directory }) {
+export function createThemeRoutes({ publicRoot, dataRoot, sendJson, readJsonBody, localLibraryRequest, viewerRequest = localLibraryRequest, changed, directory }) {
   const store = createSkinStore({ directory });
   const builtins = join(publicRoot, 'themes');
   const custom = join(dataRoot, 'themes');
@@ -147,21 +147,33 @@ export function createThemeRoutes({ publicRoot, dataRoot, sendJson, readJsonBody
     if (!routes.test(pathname) && !routes.test(raw)) return false;
     try {
       check(!/(?:\.\.|\\|%2e|%5c|%2f)/i.test(raw), '主题路径无效。');
-      check(localLibraryRequest(request), '请从本机影院管理主题。', 403);
+      // iPad / remote viewers render the active skin and may switch installed skins.
+      // Installing, importing, removing and refreshing the catalog stay local-only.
+      check(viewerRequest(request), '请先登录远程影院。', 403);
       const method = request.method;
+      const local = localLibraryRequest(request);
       if (method === 'GET' && pathname.startsWith('/themes/')) {
         await serve(pathname, response);
       } else if (method === 'GET' && pathname === '/api/themes') {
         sendJson(response, 200, await list());
       } else if (method === 'GET' && (pathname === '/api/themes/catalog' || pathname === '/api/themes/catalog/refresh')) {
+        const refresh = pathname.endsWith('/refresh') || Boolean(directory);
+        if (pathname.endsWith('/refresh')) check(local, '请在本机影院刷新皮肤目录。', 403);
         // A local mirror can serve a different ZIP for the same card. Use its digest from the first click.
-        if (directory || pathname.endsWith('/refresh')) {
+        if (refresh) {
           try { sendJson(response, 200, { skins: await store.refresh() }); }
           catch { sendJson(response, 200, { skins: store.cards, offline: true }); }
         } else {
           sendJson(response, 200, { skins: store.cards });
         }
+      } else if (method === 'POST' && pathname === '/api/themes/select') {
+        const id = (await readJsonBody(request))?.id;
+        check(validId(id), '无效的主题 id。');
+        const result = pending.then(() => update('select', id, undefined, true));
+        pending = result.catch(() => {});
+        sendJson(response, 200, await result);
       } else {
+        check(local, method === 'DELETE' ? '请在本机影院移除皮肤。' : '安装或导入皮肤请在本机影院操作。', 403);
         let action, id, files, activate = true;
         if (method === 'POST' && pathname === '/api/themes/upload') {
           action = 'upload';
@@ -179,9 +191,6 @@ export function createThemeRoutes({ publicRoot, dataRoot, sendJson, readJsonBody
             if (error.status) throw error;
             check(false, '皮肤下载失败，请检查连接后重试。', 502);
           }
-        } else if (method === 'POST' && pathname === '/api/themes/select') {
-          action = 'select';
-          id = (await readJsonBody(request))?.id;
         } else if (method === 'DELETE' && /^\/api\/themes\/[^/]+$/.test(pathname)) {
           action = 'delete';
           id = pathname.split('/').pop();

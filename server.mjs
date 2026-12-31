@@ -400,7 +400,7 @@ let scanInProgress = null;
 // Every group uses this application's single database, media index and job registries.
 const routeGroups = [
   createThemeRoutes({
-    publicRoot: PUBLIC_ROOT, dataRoot: LOCAL_DATA_ROOT, sendJson, readJsonBody, localLibraryRequest,
+    publicRoot: PUBLIC_ROOT, dataRoot: LOCAL_DATA_ROOT, sendJson, readJsonBody, localLibraryRequest, viewerRequest,
     directory: process.env.OWC_THEME_STORE_DIR || (existsSync(resolve(ROOT, '.theme-store')) ? resolve(ROOT, '.theme-store') : null),
     changed: () => roomEvents.publish('themes')
   }),

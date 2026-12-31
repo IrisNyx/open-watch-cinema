@@ -169,6 +169,9 @@ function control(text, className, handler) {
 
 export function installThemes() {
   const player = createThemePlayer();
+  // Skin files live on the host PC. Remote viewers (iPad) can render the shared
+  // active skin and switch installed skins, while install/import/remove stay local.
+  const remoteViewer = !['127.0.0.1', 'localhost', '::1', '[::1]'].includes(location.hostname);
   const entry = control('皮肤', 'theme-entry', () => open(false));
   entry.id = 'themeButton';
   entry.prepend(document.createElement('span'));
@@ -211,6 +214,11 @@ export function installThemes() {
   const cards = by('themeCards'), list = by('themeList'), info = by('themeNotice');
   const upload = by('themeUpload'), input = dialog.querySelector('input[type=file]');
   const submit = by('themeInstall'), refresh = by('themeRefresh');
+  if (remoteViewer) {
+    refresh.hidden = true;
+    dialog.querySelector('.theme-import').hidden = true;
+    dialog.querySelector('#themeLocal details').hidden = true;
+  }
   const chosen = new Set();
   const welcomeKey = 'owc-skin-welcome-v1';
   let library, products = [], first = false, busy = false, refreshing = false;
@@ -235,7 +243,7 @@ export function installThemes() {
     use.setAttribute('aria-pressed', String(selected));
     use.setAttribute('aria-label', use.textContent + ' · ' + theme.name);
     use.disabled = selected && location.hash !== '#native';
-    if (theme.builtin) return [use];
+    if (theme.builtin || remoteViewer) return [use];
     const remove = control('移除', 'theme-remove', () => {
       if (confirm('移除「' + theme.name + '」的本地文件？' + (selected ? '将切回基础外观。' : ''))) {
         mutate('/' + theme.id, { method: 'DELETE' });
@@ -245,12 +253,37 @@ export function installThemes() {
     return [use, remove];
   }
 
+  function renderRows(themes) {
+    list.replaceChildren();
+    for (const theme of themes) {
+      const row = document.createElement('div');
+      row.className = 'theme-row';
+      row.dataset.themeId = theme.id;
+      row.innerHTML = '<span class="theme-swatch"></span><strong></strong>';
+      row.querySelector('strong').textContent = theme.id === 'default' ? '基础外观' : theme.name;
+      row.title = theme.author + ' · ' + theme.version;
+      for (const color of theme.preview) {
+        const stripe = document.createElement('i');
+        stripe.style.backgroundColor = color;
+        row.firstChild.append(stripe);
+      }
+      row.append(...actions(theme));
+      list.append(row);
+    }
+  }
+
   function render() {
     if (!library) return;
     const installed = new Map(library.themes.map(t => [t.id, t]));
     const active = installed.get(player.id);
     if (active) entry.firstElementChild.style.background = `linear-gradient(120deg,${active.preview[0]},${active.preview.at(-1)})`;
     if (!dialog.open) return;
+    if (remoteViewer) {
+      cards.replaceChildren();
+      renderRows(library.themes);
+      total();
+      return;
+    }
     for (const id of chosen) {
       if (installed.has(id) || !products.some(p => p.id === id)) chosen.delete(id);
     }
@@ -287,26 +320,12 @@ export function installThemes() {
       installed.delete(product.id);
       cards.append(card);
     }
-    list.replaceChildren();
-    for (const theme of installed.values()) {
-      const row = document.createElement('div');
-      row.className = 'theme-row';
-      row.innerHTML = '<span class="theme-swatch"></span><strong></strong>';
-      row.querySelector('strong').textContent = theme.name;
-      row.title = theme.author + ' · ' + theme.version;
-      for (const color of theme.preview) {
-        const stripe = document.createElement('i');
-        stripe.style.backgroundColor = color;
-        row.firstChild.append(stripe);
-      }
-      row.append(...actions(theme));
-      list.append(row);
-    }
+    renderRows(installed.values());
     total();
   }
 
   async function catalog() {
-    if (refreshing) return;
+    if (refreshing || remoteViewer) return;
     refreshing = refresh.disabled = true;
     try {
       if (!products.length) {
@@ -327,6 +346,16 @@ export function installThemes() {
   function open(welcome) {
     first = welcome;
     chosen.clear();
+    if (remoteViewer) {
+      by('themeTitle').textContent = '影院皮肤';
+      by('themeIntro').textContent = '远程设备会跟随影院当前皮肤，可以在这里切换已安装的皮肤。安装、导入和移除皮肤请在本机影院操作。';
+      by('themeWelcome').hidden = true;
+      by('themeLocal').hidden = false;
+      info.textContent = location.hash === '#native' ? '已临时切到基础外观，选用皮肤可退出应急模式。' : '';
+      dialog.showModal();
+      render();
+      return;
+    }
     by('themeTitle').textContent = first ? '挑选你的影院皮肤' : '影院皮肤';
     by('themeIntro').textContent = first
       ? '可以多选，只下载勾选的皮肤。以后随时能在影院设置里补装。'
@@ -414,7 +443,7 @@ export function installThemes() {
   return {
     async welcome(done) {
       await ready;
-      if (!library?.firstRun || location.hash === '#native' || localStorage.getItem(welcomeKey) ||
+      if (remoteViewer || !library?.firstRun || location.hash === '#native' || localStorage.getItem(welcomeKey) ||
           document.querySelector('dialog[open]')) return done();
       dialog.addEventListener('close', () => {
         localStorage.setItem(welcomeKey, 'seen');

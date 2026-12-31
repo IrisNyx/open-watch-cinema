@@ -7,13 +7,14 @@
   width:13px; height:13px; border:1px solid var(--line-hover); border-radius:50%;
 }
 #themeDialog {
-  width:min(848px,calc(100vw - 28px)); max-height:calc(100dvh - 36px);
+  width:min(848px,calc(100vw - 28px)); max-height:calc(100svh - 36px);
   padding:28px 30px 24px; border:1px solid var(--line-strong); border-radius:var(--radius-dialog);
   background:radial-gradient(ellipse at 8% 0%,#90c1ec18,transparent 60%),var(--panel);
   color:var(--ink); font:14px/1.55 var(--font-sans);
   box-shadow:inset 0 1px #ebf5ff30,0 30px 90px #0008; overflow:auto; overscroll-behavior:contain;
 }
 #themeDialog::backdrop { background:#020914af; backdrop-filter:blur(9px); }
+#themeDialog [hidden] { display:none !important; }
 #themeDialog :is(header,.theme-import,.theme-row,.skin-actions,#themeWelcome) {
   display:flex;align-items:center;gap:10px;
 }
